@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import JSZip from 'jszip';
 import { OoxmlWorkbook } from '../parser';
 
 const dataDirectory = path.resolve(__dirname, '../../tests/data');
@@ -47,11 +48,17 @@ test('preserves rich text, merges, fills, and borders', async () => {
 });
 
 test('preserves hidden and outline metadata', async () => {
-  const book = await OoxmlWorkbook.open(readFileSync(path.join(dataDirectory, 'Webアプリケーションフレームワーク比較.xlsx')));
+  const source = new JSZip();
+  source.file('xl/workbook.xml', '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="metadata" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  source.file('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/></Relationships>');
+  source.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><outlinePr summaryBelow="0" summaryRight="0"/></sheetPr><dimension ref="A1:B2"/><cols><col min="2" max="2" hidden="1" outlineLevel="2"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2" hidden="1" outlineLevel="1"><c r="B2"><v>2</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>');
+  const book = await OoxmlWorkbook.open(await source.generateAsync({ type: 'nodebuffer' }));
   const sheet = await book.loadSheet(0);
   assert.ok(sheet.rows.some((row) => row.hidden && row.outlineLevel > 0));
   assert.ok(sheet.cols.some((col) => col.hidden && col.outlineLevel > 0));
   assert.ok(sheet.mergedRanges.length > 0);
+  assert.equal(sheet.summaryBelow, false);
+  assert.equal(sheet.summaryRight, false);
 });
 
 test('uses sparse worksheet dimensions without creating empty cells', async () => {

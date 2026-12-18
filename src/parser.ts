@@ -10,6 +10,8 @@ type SheetInfo = { name: string; id: string; path: string; state?: string };
 type Style = { font?: SheetModel['cells'][number]['font']; fill?: ColorValue; border?: SheetModel['cells'][number]['border']; horizontal?: string; vertical?: string; wrapText?: boolean; numFmt?: string };
 
 function parseXml(xml: string): XmlNode {
+  // XML 1.0 normalizes CRLF and bare CR line endings to LF before parsing.
+  xml = xml.replace(/\r\n?/g, '\n');
   const root: XmlNode = { name: '', attrs: {}, children: [], text: '' };
   const stack = [root];
   const tokens = xml.match(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![^>]*>|<[^>]+>|[^<]+/g) ?? [];

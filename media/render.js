@@ -364,6 +364,24 @@
     const cellMap = new Map(sheet.cells.map((cell) => [`${cell.row}:${cell.col}`, cell]));
     const mergeMap = buildMergeMap(sheet.mergedRanges);
     const drawnMerges = new Set();
+    const textRects = new Map();
+
+    sheet.cells.forEach((cell) => {
+      if (cell.value === undefined && !cell.richText) return;
+      const merge = mergeMap.get(`${cell.row}:${cell.col}`);
+      if (merge && (merge.startRow !== cell.row || merge.startCol !== cell.col)) return;
+      const row = layout.rowMap.get(cell.row);
+      const col = layout.columnMap.get(cell.col);
+      const endRow = merge ? layout.rowMap.get(merge.endRow) : row;
+      const endCol = merge ? layout.columnMap.get(merge.endCol) : col;
+      if (!row || !col || !endRow || !endCol) return;
+      textRects.set(`${cell.row}:${cell.col}`, {
+        x: col.x,
+        y: row.y,
+        width: endCol.x + endCol.width - col.x,
+        height: endRow.y + endRow.height - row.y,
+      });
+    });
 
     layout.rows.forEach((row) => {
       layout.columns.forEach((col) => {
@@ -394,13 +412,22 @@
           };
           drawCell(context, cell, rect);
         } else if (cell) {
-          drawCell(context, cell, { x: col.x, y: row.y, width: col.width, height: row.height });
+          const merge = mergeMap.get(key);
+          const mergeKey = merge && `${merge.startRow}:${merge.startCol}:${merge.endRow}:${merge.endCol}`;
+          const textRect = merge
+            ? textRects.get(`${merge.startRow}:${merge.startCol}`) || { x: col.x, y: row.y, width: col.width, height: row.height }
+            : textRects.get(key) || { x: col.x, y: row.y, width: col.width, height: row.height };
+          if (mergeKey && drawnMerges.has(mergeKey)) return;
+          if (mergeKey) drawnMerges.add(mergeKey);
+          drawCell(context, cell, { x: col.x, y: row.y, width: col.width, height: row.height },
+            textRect,
+            merge ? textRect : getTextOverflowRect(cell, row, col, layout, cellMap, mergeMap));
         }
       });
     });
   }
 
-  function drawCell(context, cell, rect) {
+  function drawCell(context, cell, rect, textRect = rect, overflowRect = rect) {
     if (!cell) {
       return;
     }
@@ -420,10 +447,40 @@
     drawBorder(context, border.left, rect.x, rect.y, rect.x, rect.y + rect.height);
 
     if (cell.richText) {
-      drawRichText(context, cell.richText, rect, cell);
+      drawRichText(context, cell.richText, textRect, cell, overflowRect);
     } else if (cell.value !== undefined) {
-      drawPlainText(context, cell.value, rect, cell);
+      drawPlainText(context, cell.value, textRect, cell, overflowRect);
     }
+  }
+
+  function getTextOverflowRect(cell, row, col, layout, cellMap, mergeMap) {
+    const rect = { x: col.x, y: row.y, width: col.width, height: row.height };
+    if (cell.wrapText || !canOverflow(cell)) return rect;
+    let left = col.x;
+    let right = col.x + col.width;
+    const colIndex = layout.columns.findIndex((item) => item.index === col.index);
+    const occupied = (candidate) => {
+      const key = `${row.index}:${candidate.index}`;
+      const merge = mergeMap.get(key);
+      if (merge) return merge.startCol !== cell.col || merge.startRow !== cell.row;
+      const neighbor = cellMap.get(key);
+      return !!neighbor && (neighbor.value !== undefined || neighbor.richText || neighbor.fill || neighbor.border?.left || neighbor.border?.right);
+    };
+
+    if (cell.horizontal === 'right') {
+      for (let i = colIndex - 1; i >= 0; i -= 1) {
+        const candidate = layout.columns[i];
+        if (occupied(candidate)) break;
+        left = candidate.x;
+      }
+    } else {
+      for (let i = colIndex + 1; i < layout.columns.length; i += 1) {
+        const candidate = layout.columns[i];
+        if (occupied(candidate)) break;
+        right = candidate.x + candidate.width;
+      }
+    }
+    return { x: left, y: row.y, width: right - left, height: row.height };
   }
 
   function drawBorder(context, edge, x1, y1, x2, y2) {
@@ -459,7 +516,7 @@
     return [];
   }
 
-  function drawPlainText(context, value, rect, cell) {
+  function drawPlainText(context, value, rect, cell, overflowRect = rect) {
     const font = cell.font || {};
     const size = font.size ? font.size * 4 / 3 : DEFAULT_FONT_SIZE * 4 / 3;
     const text = String(value);
@@ -474,6 +531,10 @@
     if (cell.wrapText || !canOverflow(cell)) {
       context.beginPath();
       context.rect(rect.x + 2, rect.y + 1, Math.max(1, rect.width - 4), Math.max(1, rect.height - 2));
+      context.clip();
+    } else {
+      context.beginPath();
+      context.rect(overflowRect.x + 1, overflowRect.y + 1, Math.max(1, overflowRect.width - 2), Math.max(1, overflowRect.height - 2));
       context.clip();
     }
     context.font = fontString(font, size);
@@ -498,7 +559,7 @@
     context.restore();
   }
 
-  function drawRichText(context, runs, rect, cell) {
+  function drawRichText(context, runs, rect, cell, overflowRect = rect) {
     const lines = cell.wrapText
       ? wrapRichText(context, runs, Math.max(1, rect.width - 8))
       : splitRichTextLines(runs);
@@ -511,6 +572,10 @@
     if (cell.wrapText || !canOverflow(cell)) {
       context.beginPath();
       context.rect(rect.x + 2, rect.y + 1, Math.max(1, rect.width - 4), Math.max(1, rect.height - 2));
+      context.clip();
+    } else {
+      context.beginPath();
+      context.rect(overflowRect.x + 1, overflowRect.y + 1, Math.max(1, overflowRect.width - 2), Math.max(1, overflowRect.height - 2));
       context.clip();
     }
     context.textAlign = 'left';

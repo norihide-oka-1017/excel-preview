@@ -12,6 +12,7 @@ test('renders rich text without stopping at the first rich cell', async () => {
   const elements = new Map<string, Record<string, unknown>>();
   let clipCalls = 0;
   const context = {
+    clips: [] as Array<{ x: number; y: number; width: number; height: number }>,
     setTransform() {},
     clearRect() {},
     fillRect() {},
@@ -23,7 +24,9 @@ test('renders rich text without stopping at the first rich cell', async () => {
     save() {},
     restore() {},
     fillText() {},
-    rect() {},
+    rect(x: number, y: number, width: number, height: number) {
+      this.clips.push({ x, y, width, height });
+    },
     clip() {
       clipCalls += 1;
     },
@@ -37,6 +40,8 @@ test('renders rich text without stopping at the first rich cell', async () => {
     return {
       hidden: false,
       style: {},
+      dataset: {},
+      clientWidth: 800,
       addEventListener(name: string, listener: (event: unknown) => void) {
         listeners.set(name, listener as (event: { data?: unknown }) => void);
       },
@@ -125,5 +130,25 @@ test('renders rich text without stopping at the first rich cell', async () => {
     parseFloat(canvasStyle?.width ?? '0') > 700,
     'Canvas should expand to the measured text width',
   );
-  assert.equal(clipCalls, 0, 'Left-aligned text should not be clipped');
+  assert.ok(clipCalls > 0, 'Text drawing should be clipped to the available blank-cell span');
+
+  const overflowModel = {
+    name: 'overflow',
+    rowCount: 1,
+    colCount: 3,
+    rows: [{ index: 1, height: 15, hidden: false, outlineLevel: 0 }],
+    cols: [1, 2, 3].map((index) => ({ index, width: 10, hidden: false, outlineLevel: 0 })),
+    cells: [
+      { row: 1, col: 1, value: 'long-left-value' },
+      { row: 1, col: 3, value: 'long-right-value', horizontal: 'right' },
+    ],
+    mergedRanges: [],
+    summaryBelow: true,
+    summaryRight: true,
+    warnings: [],
+  };
+  assert.doesNotThrow(() => messageListener({ data: { type: 'sheet', index: 0, model: overflowModel } }));
+  const overflowClips = (context.clips as Array<{ x: number; width: number }>).slice(-2);
+  assert.ok(overflowClips[0].width >= 138, 'Left aligned text should span the following blank cell');
+  assert.ok(overflowClips[1].x < overflowClips[0].x + 3 * 70, 'Right aligned text should extend into preceding blank cells');
 });
