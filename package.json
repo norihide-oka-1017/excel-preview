@@ -1,0 +1,56 @@
+{
+  "name": "vscode-excel-preview",
+  "displayName": "VSCode Excel Preview",
+  "description": "Read-only Excel workbook preview with a Canvas renderer",
+  "version": "0.0.1",
+  "publisher": "norihide-oka-1017",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/norihide-oka-1017/excel-preview.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "excelPreview.editor",
+        "displayName": "Excel Preview",
+        "selector": [
+          {
+            "filenamePattern": "*.xlsx"
+          }
+        ],
+        "priority": "default"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -p ./tsconfig.json",
+    "typecheck": "tsc --noEmit -p ./tsconfig.json",
+    "watch": "tsc -watch -p ./tsconfig.json",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "package": "vsce package",
+    "archive": "git archive --format=zip --output=vscode-excel-preview-0.0.1.zip HEAD",
+    "publish": "npm run package && npm run archive",
+    "vscode:prepublish": "npm run typecheck && npm run build"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.7.2"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "~0.11.6"
+    }
+  }
+}
