@@ -185,9 +185,15 @@
     const sheet = currentSheet();
     if (!sheet) {
       const context = elements.canvas.getContext('2d');
-      elements.canvas.width = Math.max(1, elements.preview.clientWidth);
-      elements.canvas.height = 72;
-      context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.max(1, elements.preview.clientWidth);
+      const height = 72;
+      elements.canvas.style.width = `${width}px`;
+      elements.canvas.style.height = `${height}px`;
+      elements.canvas.width = Math.ceil(width * dpr);
+      elements.canvas.height = Math.ceil(height * dpr);
+      context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      context.clearRect(0, 0, width, height);
       context.font = '14px sans-serif';
       context.fillStyle = '#555';
       context.fillText(state.loadingIndex === state.sheetIndex ? 'シートを読み込み中…' : 'シートを選択してください', 12, 32);
