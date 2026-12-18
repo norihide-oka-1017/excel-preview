@@ -51,13 +51,21 @@ export class ExcelEditorProvider
         }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        await webviewPanel.webview.postMessage({ type: 'error', message: detail, index: message.index });
+        await webviewPanel.webview.postMessage({ type: 'error', message: detail, index: message.index, requestId: message.requestId });
       }
     });
 
     async function loadSheet(index: number, requestId?: number): Promise<void> {
       const model = await workbook!.loadSheet(index);
-      await webviewPanel.webview.postMessage({ type: 'sheet', index, requestId, model });
+      try {
+        await webviewPanel.webview.postMessage({ type: 'sheet', index, requestId, model });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        if (/cannot be cloned|out of memory/i.test(detail)) {
+          throw new Error(`Worksheet "${workbook!.sheets[index]?.name ?? index}" could not be sent to the preview. Its data is too large for the VS Code webview message channel. (${detail})`);
+        }
+        throw error;
+      }
     }
   }
 

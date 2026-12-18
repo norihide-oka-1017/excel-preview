@@ -174,9 +174,16 @@ export class OoxmlWorkbook {
         if (value !== undefined || richText || style.fill || style.font || style.border?.top || style.border?.right || style.border?.bottom || style.border?.left || style.horizontal || style.vertical || style.wrapText) cells.push(model);
       }
     }
+    for (const item of children(child(root, 'mergeCells'), 'mergeCell')) {
+      const match = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i.exec(attr(item, 'ref'));
+      if (match) {
+        rowCount = Math.max(rowCount, Number(match[4]));
+        colCount = Math.max(colCount, columnNumber(match[3]));
+      }
+    }
+    if (rowCount > MAX_ROWS || colCount > MAX_COLUMNS) throw new Error(`Worksheet "${name}" exceeds the supported limit of ${MAX_ROWS} rows x ${MAX_COLUMNS} columns.`);
     const finalRows = Array.from({ length: rowCount }, (_, i) => rows[i] ?? { index: i + 1, height: 15, hidden: false, outlineLevel: 0 });
     const finalCols = Array.from({ length: colCount }, (_, i) => cols[i] ?? { index: i + 1, width: defaultWidth, hidden: false, outlineLevel: 0 });
-    if (rowCount > MAX_ROWS || colCount > MAX_COLUMNS) throw new Error(`Worksheet "${name}" exceeds the supported limit of ${MAX_ROWS} rows x ${MAX_COLUMNS} columns.`);
     const mergedRanges = children(child(root, 'mergeCells'), 'mergeCell').flatMap((item) => { const m = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i.exec(attr(item, 'ref')); return m ? [{ startRow: Number(m[2]), startCol: columnNumber(m[1]), endRow: Number(m[4]), endCol: columnNumber(m[3]) }] : []; });
     const outline = child(child(root, 'sheetPr'), 'outlinePr');
     return { name, rowCount, colCount, rows: finalRows, cols: finalCols, cells, mergedRanges, summaryBelow: !outline || !['0','false'].includes(attr(outline, 'summaryBelow', '1')), summaryRight: !outline || !['0','false'].includes(attr(outline, 'summaryRight', '1')), warnings };
