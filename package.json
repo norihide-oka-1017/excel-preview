@@ -2,7 +2,7 @@
   "name": "vscode-excel-preview",
   "displayName": "VSCode Excel Preview",
   "description": "Read-only Excel workbook preview with a Canvas renderer",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "norihide-oka-1017",
   "license": "MIT",
   "repository": {
