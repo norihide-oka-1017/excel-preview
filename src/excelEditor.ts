@@ -81,8 +81,10 @@ export class ExcelEditorProvider
 </head>
 <body>
   <div id="toolbar" hidden>
-    <button id="hidden-toggle" type="button">非表示行・列を表示</button>
-    <button id="outline-toggle" type="button">アウトラインを展開</button>
+    <div id="controls">
+      <button id="hidden-toggle" type="button">非表示行・列を表示</button>
+      <button id="outline-toggle" type="button">アウトラインを展開</button>
+    </div>
     <div id="sheets" aria-label="シート選択"></div>
   </div>
   <div id="warnings" role="alert" hidden></div>
