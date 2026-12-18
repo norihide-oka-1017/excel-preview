@@ -85,3 +85,10 @@ export type WorkbookModel = {
   warnings: string[];
   themeColors: string[];
 };
+
+export type WorkbookIndex = {
+  sheets: Array<{ id: string; name: string; state?: string }>;
+  activeSheet: number;
+  warnings: string[];
+  themeColors: string[];
+};

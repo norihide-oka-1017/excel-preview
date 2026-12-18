@@ -3,17 +3,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
-import { parseWorkbook } from '../parser';
+import { OoxmlWorkbook } from '../parser';
 
 test('renders rich text without stopping at the first rich cell', async () => {
-  const model = await parseWorkbook(
-    readFileSync(
-      path.resolve(
-        __dirname,
-        '../../tests/data/Webアプリケーションフレームワーク比較.xlsx',
-      ),
-    ),
-  );
+  const sourceBook = await OoxmlWorkbook.open(readFileSync(path.resolve(__dirname, '../../tests/data/Webアプリケーションフレームワーク比較.xlsx')));
+  const model = await sourceBook.loadSheet(sourceBook.activeSheet);
   const listeners = new Map<string, (event: { data?: unknown }) => void>();
   const elements = new Map<string, Record<string, unknown>>();
   let clipCalls = 0;
@@ -99,11 +93,11 @@ test('renders rich text without stopping at the first rich cell', async () => {
   const messageListener = windowListeners.get('message');
   assert.ok(messageListener);
   assert.doesNotThrow(() =>
-    messageListener({ data: { type: 'workbook', model } }),
+    messageListener({ data: { type: 'workbook-index', index: { sheets: [{ id: '1', name: model.name }], activeSheet: 0, warnings: [], themeColors: sourceBook.getThemeColors() } } }),
   );
+  assert.doesNotThrow(() => messageListener({ data: { type: 'sheet', index: 0, model } }));
 
   const syntheticModel = {
-    sheets: [{
       name: 'overflow',
       rowCount: 1,
       colCount: 1,
@@ -119,14 +113,10 @@ test('renders rich text without stopping at the first rich cell', async () => {
       summaryBelow: true,
       summaryRight: true,
       warnings: [],
-    }],
-    activeSheet: 0,
-    warnings: [],
-    themeColors: ['FFFFFFFF', 'FF000000'],
   };
   clipCalls = 0;
   assert.doesNotThrow(() =>
-    messageListener({ data: { type: 'workbook', model: syntheticModel } }),
+    messageListener({ data: { type: 'sheet', index: 0, model: syntheticModel } }),
   );
   const canvasStyle = elements.get('canvas')?.style as
     | { width: string }

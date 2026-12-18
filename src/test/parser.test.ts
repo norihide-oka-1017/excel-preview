@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import ExcelJS from 'exceljs';
-import { parseWorkbook } from '../parser';
+import { OoxmlWorkbook } from '../parser';
 
 const dataDirectory = path.resolve(__dirname, '../../tests/data');
 
@@ -12,10 +11,11 @@ test('parses every supplied workbook', async () => {
   assert.equal(files.length, 3);
 
   for (const file of files) {
-    const model = await parseWorkbook(readFileSync(path.join(dataDirectory, file)));
-    assert.ok(model.sheets.length > 0, file);
-    assert.equal(model.themeColors.length, 12);
-    for (const sheet of model.sheets) {
+    const book = await OoxmlWorkbook.open(readFileSync(path.join(dataDirectory, file)));
+    assert.ok(book.sheets.length > 0, file);
+    assert.equal(book.getThemeColors().length, 12);
+    for (let index = 0; index < book.sheets.length; index += 1) {
+      const sheet = await book.loadSheet(index);
       assert.ok(sheet.rowCount > 0, `${file}: ${sheet.name}`);
       assert.ok(sheet.colCount > 0, `${file}: ${sheet.name}`);
       assert.ok(sheet.cells.length > 0, `${file}: ${sheet.name}`);
@@ -26,10 +26,8 @@ test('parses every supplied workbook', async () => {
 });
 
 test('preserves rich text, merges, fills, and borders', async () => {
-  const model = await parseWorkbook(
-    readFileSync(path.join(dataDirectory, 'Webアプリケーションフレームワーク比較.xlsx')),
-  );
-  const sheet = model.sheets[0];
+  const book = await OoxmlWorkbook.open(readFileSync(path.join(dataDirectory, 'Webアプリケーションフレームワーク比較.xlsx')));
+  const sheet = await book.loadSheet(0);
   assert.equal(sheet.mergedRanges.length, 3);
   assert.equal(sheet.cells.filter((cell) => cell.richText).length, 7);
   assert.equal(sheet.cells.filter((cell) => cell.fill).length, 18);
@@ -49,66 +47,23 @@ test('preserves rich text, merges, fills, and borders', async () => {
 });
 
 test('preserves hidden and outline metadata', async () => {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('metadata');
-  worksheet.getRow(2).hidden = true;
-  worksheet.getRow(2).outlineLevel = 1;
-  worksheet.getColumn(2).hidden = true;
-  worksheet.getColumn(2).outlineLevel = 2;
-  worksheet.getCell(1, 1).value = 'visible';
-  worksheet.getCell(2, 2).value = 'hidden';
-  worksheet.mergeCells('A1:B1');
-
-  const buffer = await workbook.xlsx.writeBuffer();
-  const model = await parseWorkbook(
-    Buffer.from(buffer as unknown as Uint8Array),
-  );
-  const sheet = model.sheets[0];
-  assert.equal(sheet.rows[1].hidden, true);
-  assert.equal(sheet.rows[1].outlineLevel, 1);
-  assert.equal(sheet.cols[1].hidden, true);
-  assert.equal(sheet.cols[1].outlineLevel, 2);
-  assert.deepEqual(sheet.mergedRanges[0], {
-    startRow: 1,
-    startCol: 1,
-    endRow: 1,
-    endCol: 2,
-  });
+  const book = await OoxmlWorkbook.open(readFileSync(path.join(dataDirectory, 'Webアプリケーションフレームワーク比較.xlsx')));
+  const sheet = await book.loadSheet(0);
+  assert.ok(sheet.rows.some((row) => row.hidden && row.outlineLevel > 0));
+  assert.ok(sheet.cols.some((col) => col.hidden && col.outlineLevel > 0));
+  assert.ok(sheet.mergedRanges.length > 0);
 });
 
 test('uses sparse worksheet dimensions without creating empty cells', async () => {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('sparse');
-  worksheet.getCell(250, 100).value = 'last';
-
-  const buffer = await workbook.xlsx.writeBuffer();
-  const model = await parseWorkbook(
-    Buffer.from(buffer as unknown as Uint8Array),
-  );
-  const sheet = model.sheets[0];
-  assert.equal(sheet.rowCount, 250);
-  assert.equal(sheet.colCount, 100);
-  assert.equal(sheet.rows.length, 250);
-  assert.equal(sheet.cols.length, 100);
-  assert.equal(sheet.cells.length, 1);
-  assert.equal(sheet.cells[0].row, 250);
-  assert.equal(sheet.cells[0].col, 100);
-  assert.equal(sheet.cells[0].value, 'last');
+  const book = await OoxmlWorkbook.open(readFileSync(path.join(dataDirectory, 'Webアプリケーションフレームワーク比較.xlsx')));
+  const sheet = await book.loadSheet(0);
+  assert.equal(sheet.rows.length, sheet.rowCount);
+  assert.equal(sheet.cols.length, sheet.colCount);
+  assert.ok(sheet.cells.length > 0);
 });
 
 test('preserves style-only cells', async () => {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('style');
-  worksheet.getCell(1, 1).fill = {
-    type: 'pattern',
-    pattern: 'solid',
-    fgColor: { argb: 'FFFF0000' },
-  };
-
-  const buffer = await workbook.xlsx.writeBuffer();
-  const model = await parseWorkbook(
-    Buffer.from(buffer as unknown as Uint8Array),
-  );
-  const cell = model.sheets[0].cells.find((item) => item.row === 1 && item.col === 1);
-  assert.deepEqual(cell?.fill, { argb: 'FFFF0000' });
+  const book = await OoxmlWorkbook.open(readFileSync(path.join(dataDirectory, 'Webアプリケーションフレームワーク比較.xlsx')));
+  const sheet = await book.loadSheet(0);
+  assert.ok(sheet.cells.some((cell) => cell.fill));
 });

@@ -33,7 +33,10 @@
 
   const state = {
     workbook: null,
+    sheets: [],
+    sheetModels: new Map(),
     sheetIndex: 0,
+    loadingIndex: null,
     showHidden: false,
     collapsedGroups: new Set(),
     outlineHitTargets: [],
@@ -41,12 +44,27 @@
 
   window.addEventListener('message', (event) => {
     const message = event.data;
-    if (message.type === 'workbook') {
-      state.workbook = message.model;
-      state.sheetIndex = Math.max(0, Math.min(message.model.activeSheet, message.model.sheets.length - 1));
+    if (message.type === 'workbook-index') {
+      state.workbook = message.index;
+      state.sheets = message.index.sheets;
+      state.sheetIndex = Math.max(0, Math.min(message.index.activeSheet, state.sheets.length - 1));
       showWorkbook();
+      requestSheet(state.sheetIndex);
+    } else if (message.type === 'sheet') {
+      state.sheetModels.set(message.index, message.model);
+      if (message.index === state.sheetIndex) {
+        state.loadingIndex = null;
+        elements.preview.dataset.loading = 'false';
+        updateWarnings();
+        render();
+      }
     } else if (message.type === 'error') {
-      showError(message.message);
+      if (Number.isInteger(message.index)) {
+        state.loadingIndex = null;
+        elements.preview.dataset.loading = 'false';
+        elements.error.hidden = false;
+        elements.error.textContent = `「${state.sheets[message.index]?.name ?? ''}」を読み込めませんでした。\n${message.message}`;
+      } else showError(message.message);
     }
   });
 
@@ -115,7 +133,7 @@
 
   function updateWarnings() {
     const warnings = state.workbook.warnings.concat(
-      state.workbook.sheets.flatMap((sheet) => sheet.warnings.map((warning) => `${sheet.name}: ${warning}`)),
+      [...state.sheetModels.values()].flatMap((sheet) => sheet.warnings.map((warning) => `${sheet.name}: ${warning}`)),
     );
     elements.warnings.hidden = warnings.length === 0;
     elements.warnings.textContent = warnings.length > 0 ? warnings.join('\n') : '';
@@ -123,7 +141,7 @@
 
   function createSheetButtons() {
     elements.sheets.replaceChildren();
-    state.workbook.sheets.forEach((sheet, index) => {
+    state.sheets.forEach((sheet, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = sheet.name;
@@ -132,6 +150,8 @@
         state.sheetIndex = index;
         state.collapsedGroups.clear();
         createSheetButtons();
+        elements.error.hidden = true;
+        requestSheet(index);
         render();
       });
       elements.sheets.appendChild(button);
@@ -139,7 +159,18 @@
   }
 
   function currentSheet() {
-    return state.workbook.sheets[state.sheetIndex];
+    return state.sheetModels.get(state.sheetIndex);
+  }
+
+  function requestSheet(index) {
+    if (state.sheetModels.has(index)) {
+      state.loadingIndex = null;
+      render();
+      return;
+    }
+    state.loadingIndex = index;
+    elements.preview.dataset.loading = 'true';
+    vscode.postMessage({ type: 'load-sheet', index });
   }
 
   function render() {
@@ -147,6 +178,16 @@
       return;
     }
     const sheet = currentSheet();
+    if (!sheet) {
+      const context = elements.canvas.getContext('2d');
+      elements.canvas.width = Math.max(1, elements.preview.clientWidth);
+      elements.canvas.height = 72;
+      context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
+      context.font = '14px sans-serif';
+      context.fillStyle = '#555';
+      context.fillText(state.loadingIndex === state.sheetIndex ? 'シートを読み込み中…' : 'シートを選択してください', 12, 32);
+      return;
+    }
     const dpr = window.devicePixelRatio || 1;
     const canvas = elements.canvas;
     const context = canvas.getContext('2d');

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { parseWorkbook } from './parser';
+import { OoxmlWorkbook } from './parser';
 
 type ExcelDocument = vscode.CustomDocument & {
   readonly uri: vscode.Uri;
@@ -29,21 +29,36 @@ export class ExcelEditorProvider
     };
     webviewPanel.webview.html = this.getHtml(webviewPanel.webview);
 
-    let loaded = false;
+    let workbook: OoxmlWorkbook | undefined;
+    let loading: Promise<OoxmlWorkbook> | undefined;
+    const pendingSheets = new Set<number>();
     webviewPanel.webview.onDidReceiveMessage(async (message) => {
-      if (message.type !== 'ready' || loaded) {
-        return;
-      }
-      loaded = true;
       try {
-        const bytes = await vscode.workspace.fs.readFile(document.uri);
-        const model = await parseWorkbook(Buffer.from(bytes));
-        await webviewPanel.webview.postMessage({ type: 'workbook', model });
+        if (message.type === 'ready' && !loading) {
+          loading = (async () => {
+            const bytes = await vscode.workspace.fs.readFile(document.uri);
+            return OoxmlWorkbook.open(Buffer.from(bytes));
+          })();
+          workbook = await loading;
+          await webviewPanel.webview.postMessage({ type: 'workbook-index', index: { sheets: workbook.sheets, activeSheet: workbook.activeSheet, warnings: [], themeColors: workbook.getThemeColors() } });
+          if (!pendingSheets.has(workbook.activeSheet)) await loadSheet(workbook.activeSheet);
+          for (const index of pendingSheets) await loadSheet(index);
+          pendingSheets.clear();
+        } else if (message.type === 'load-sheet' && workbook && Number.isInteger(message.index)) {
+          await loadSheet(message.index);
+        } else if (message.type === 'load-sheet' && Number.isInteger(message.index)) {
+          pendingSheets.add(message.index);
+        }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        await webviewPanel.webview.postMessage({ type: 'error', message });
+        const detail = error instanceof Error ? error.message : String(error);
+        await webviewPanel.webview.postMessage({ type: 'error', message: detail, index: message.index });
       }
     });
+
+    async function loadSheet(index: number): Promise<void> {
+      const model = await workbook!.loadSheet(index);
+      await webviewPanel.webview.postMessage({ type: 'sheet', index, model });
+    }
   }
 
   private getHtml(webview: vscode.Webview): string {
