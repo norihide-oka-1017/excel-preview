@@ -53,14 +53,16 @@
       requestSheet(state.sheetIndex);
     } else if (message.type === 'sheet') {
       state.sheetModels.set(message.index, message.model);
-      if (message.index === state.sheetIndex && message.requestId === state.requestId) {
+      if (message.index === state.sheetIndex &&
+        (message.requestId === undefined || message.requestId === state.requestId)) {
         state.loadingIndex = null;
         elements.preview.dataset.loading = 'false';
         updateWarnings();
         render();
       }
     } else if (message.type === 'error') {
-      if (Number.isInteger(message.index) && message.requestId === state.requestId) {
+      if (Number.isInteger(message.index) &&
+        (message.requestId === undefined || message.requestId === state.requestId)) {
         state.loadingIndex = null;
         elements.preview.dataset.loading = 'false';
         elements.error.hidden = false;
@@ -371,9 +373,9 @@
     const mergeMap = buildMergeMap(sheet.mergedRanges);
     const drawnMerges = new Set();
     const textRects = new Map();
+    const visibleTextCells = sheet.cells.filter((cell) => cell.value !== undefined || cell.richText);
 
-    sheet.cells.forEach((cell) => {
-      if (cell.value === undefined && !cell.richText) return;
+    visibleTextCells.forEach((cell) => {
       const merge = mergeMap.get(`${cell.row}:${cell.col}`);
       if (merge && (merge.startRow !== cell.row || merge.startCol !== cell.col)) return;
       const row = layout.rowMap.get(cell.row);
@@ -416,6 +418,8 @@
         };
         drawCell(context, cell, rect);
       } else {
+        if (cell.value === undefined && !cell.richText && !cell.fill &&
+          !cell.border?.top && !cell.border?.right && !cell.border?.bottom && !cell.border?.left) return;
         drawCell(context, cell, { x: col.x, y: row.y, width: col.width, height: row.height },
           textRects.get(key) || { x: col.x, y: row.y, width: col.width, height: row.height },
           getTextOverflowRect(cell, row, col, layout, cellMap, mergeMap));
