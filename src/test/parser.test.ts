@@ -75,3 +75,40 @@ test('preserves hidden and outline metadata', async () => {
     endCol: 2,
   });
 });
+
+test('uses sparse worksheet dimensions without creating empty cells', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('sparse');
+  worksheet.getCell(250, 100).value = 'last';
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const model = await parseWorkbook(
+    Buffer.from(buffer as unknown as Uint8Array),
+  );
+  const sheet = model.sheets[0];
+  assert.equal(sheet.rowCount, 250);
+  assert.equal(sheet.colCount, 100);
+  assert.equal(sheet.rows.length, 250);
+  assert.equal(sheet.cols.length, 100);
+  assert.equal(sheet.cells.length, 1);
+  assert.equal(sheet.cells[0].row, 250);
+  assert.equal(sheet.cells[0].col, 100);
+  assert.equal(sheet.cells[0].value, 'last');
+});
+
+test('preserves style-only cells', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('style');
+  worksheet.getCell(1, 1).fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFFF0000' },
+  };
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const model = await parseWorkbook(
+    Buffer.from(buffer as unknown as Uint8Array),
+  );
+  const cell = model.sheets[0].cells.find((item) => item.row === 1 && item.col === 1);
+  assert.deepEqual(cell?.fill, { argb: 'FFFF0000' });
+});

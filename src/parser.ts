@@ -32,6 +32,10 @@ type ExcelColor = Partial<ExcelJS.Color> & {
 
 type RichTextFont = Partial<ExcelJS.Font>;
 
+type ExcelRowInternal = ExcelJS.Row & {
+  _cells: Array<ExcelJS.Cell | undefined>;
+};
+
 function colorToModel(color?: ExcelColor): ColorValue | undefined {
   if (!color) {
     return undefined;
@@ -78,6 +82,9 @@ function getDisplayValue(cell: ExcelJS.Cell): string | undefined {
   const value = cell.value;
   if (value === null || value === undefined) {
     return undefined;
+  }
+  if (typeof value === 'string') {
+    return value;
   }
   if (typeof value === 'object' && 'formula' in value) {
     const result = value.result;
@@ -179,12 +186,77 @@ function parseMergedRanges(worksheet: ExcelJS.Worksheet): SheetModel['mergedRang
   return ranges;
 }
 
+function parseCell(
+  cell: ExcelJS.Cell,
+  warnings: string[],
+  rowNumber: number,
+  colNumber: number,
+): SheetModel['cells'][number] | undefined {
+  const value = cell.value;
+  let displayValue: string | undefined;
+  let richText: RichTextRun[] | undefined;
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'richText' in value
+  ) {
+    richText = richTextToModel(value as ExcelJS.CellRichTextValue);
+  } else {
+    displayValue = getDisplayValue(cell);
+  }
+
+  const fill =
+    cell.fill?.type === 'pattern' ? cell.fill.fgColor : undefined;
+  if (cell.fill?.type === 'gradient') {
+    warnings.push(`Cell ${cell.address}: gradient fills are not supported.`);
+  }
+  const border = cell.border;
+  const top = borderEdge(border?.top);
+  const right = borderEdge(border?.right);
+  const bottom = borderEdge(border?.bottom);
+  const left = borderEdge(border?.left);
+  const borderModel =
+    top || right || bottom || left
+      ? { top, right, bottom, left }
+      : undefined;
+  const font = cell.font;
+  const model = {
+    row: rowNumber,
+    col: colNumber,
+    value: displayValue,
+    richText,
+    fill: colorToModel(fill as ExcelColor | undefined),
+    border: borderModel,
+    horizontal: cell.alignment?.horizontal,
+    vertical: cell.alignment?.vertical,
+    wrapText: cell.alignment?.wrapText,
+    font: fontToModel(font),
+  };
+
+  if (
+    displayValue !== undefined ||
+    richText !== undefined ||
+    model.fill ||
+    model.border?.top ||
+    model.border?.right ||
+    model.border?.bottom ||
+    model.border?.left ||
+    model.font ||
+    model.horizontal ||
+    model.vertical ||
+    model.wrapText
+  ) {
+    return model;
+  }
+  return undefined;
+}
+
 function parseSheet(
   worksheet: ExcelJS.Worksheet,
   warnings: string[],
 ): SheetModel {
-  const rowCount = worksheet.actualRowCount;
-  const colCount = worksheet.actualColumnCount;
+  const rowCount = worksheet.rowCount;
+  const colCount = worksheet.columnCount;
   if (rowCount > MAX_ROWS || colCount > MAX_COLUMNS) {
     throw new Error(
       `Worksheet "${worksheet.name}" exceeds the supported limit of ${MAX_ROWS} rows x ${MAX_COLUMNS} columns.`,
@@ -214,64 +286,20 @@ function parseSheet(
   });
 
   const cells: SheetModel['cells'] = [];
-  for (let row = 1; row <= rowCount; row += 1) {
-    for (let col = 1; col <= colCount; col += 1) {
-      const cell = worksheet.getCell(row, col);
-      const value = cell.value;
-      let displayValue: string | undefined;
-      let richText: RichTextRun[] | undefined;
-      if (
-        typeof value === 'object' &&
-        value !== null &&
-        'richText' in value
-      ) {
-        richText = richTextToModel(value as ExcelJS.CellRichTextValue);
-      } else {
-        displayValue = getDisplayValue(cell);
-      }
-
-      const fill =
-        cell.fill?.type === 'pattern' ? cell.fill.fgColor : undefined;
-      if (cell.fill?.type === 'gradient') {
-        warnings.push(`Cell ${cell.address}: gradient fills are not supported.`);
-      }
-      const border = cell.border;
-      const font = cell.font;
-      const model = {
-        row,
-        col,
-        value: displayValue,
-        richText,
-        fill: colorToModel(fill as ExcelColor | undefined),
-        border: {
-          top: borderEdge(border?.top),
-          right: borderEdge(border?.right),
-          bottom: borderEdge(border?.bottom),
-          left: borderEdge(border?.left),
-        },
-        horizontal: cell.alignment?.horizontal,
-        vertical: cell.alignment?.vertical,
-        wrapText: cell.alignment?.wrapText,
-        font: fontToModel(font),
-      };
-
-      if (
-        displayValue !== undefined ||
-        richText !== undefined ||
-        model.fill ||
-        model.border.top ||
-        model.border.right ||
-        model.border.bottom ||
-        model.border.left ||
-        model.font ||
-        model.horizontal ||
-        model.vertical ||
-        model.wrapText
-      ) {
-        cells.push(model);
+  worksheet.eachRow({ includeEmpty: true }, (row, rowNumber) => {
+    // ExcelJS' includeEmpty iteration calls getCell() for every column.
+    // Iterate its sparse cell array directly to avoid address decoding.
+    const rowCells = (row as ExcelRowInternal)._cells;
+    for (let index = 0; index < rowCells.length; index += 1) {
+      const cell = rowCells[index];
+      if (cell) {
+        const model = parseCell(cell, warnings, rowNumber, index + 1);
+        if (model) {
+          cells.push(model);
+        }
       }
     }
-  }
+  });
 
   const outline = worksheet.properties.outlineProperties;
   return {
@@ -293,8 +321,10 @@ export async function parseWorkbook(buffer: Buffer): Promise<WorkbookModel> {
   const excelBuffer = Buffer.from(buffer) as unknown as Parameters<
     typeof workbook.xlsx.load
   >[0];
-  await workbook.xlsx.load(excelBuffer);
-  const zip = await JSZip.loadAsync(buffer);
+  const [zip] = await Promise.all([
+    JSZip.loadAsync(buffer),
+    workbook.xlsx.load(excelBuffer),
+  ]);
   const themeEntry = zip.file('xl/theme/theme1.xml');
   const themeXml = themeEntry ? await themeEntry.async('text') : undefined;
   const themeColors = getThemeColors(themeXml);
