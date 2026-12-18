@@ -37,6 +37,7 @@
     sheetModels: new Map(),
     sheetIndex: 0,
     loadingIndex: null,
+    requestId: 0,
     showHidden: false,
     collapsedGroups: new Set(),
     outlineHitTargets: [],
@@ -52,14 +53,14 @@
       requestSheet(state.sheetIndex);
     } else if (message.type === 'sheet') {
       state.sheetModels.set(message.index, message.model);
-      if (message.index === state.sheetIndex) {
+      if (message.index === state.sheetIndex && message.requestId === state.requestId) {
         state.loadingIndex = null;
         elements.preview.dataset.loading = 'false';
         updateWarnings();
         render();
       }
     } else if (message.type === 'error') {
-      if (Number.isInteger(message.index)) {
+      if (Number.isInteger(message.index) && message.requestId === state.requestId) {
         state.loadingIndex = null;
         elements.preview.dataset.loading = 'false';
         elements.error.hidden = false;
@@ -148,6 +149,7 @@
       button.className = index === state.sheetIndex ? 'active' : '';
       button.addEventListener('click', () => {
         state.sheetIndex = index;
+    state.requestId += 1;
         state.collapsedGroups.clear();
         createSheetButtons();
         elements.error.hidden = true;
@@ -170,7 +172,8 @@
     }
     state.loadingIndex = index;
     elements.preview.dataset.loading = 'true';
-    vscode.postMessage({ type: 'load-sheet', index });
+    state.requestId += 1;
+    vscode.postMessage({ type: 'load-sheet', index, requestId: state.requestId });
   }
 
   function render() {
@@ -353,11 +356,14 @@
     context.strokeStyle = '#D5D5D5';
     context.lineWidth = 0.5;
     context.setLineDash([]);
-    layout.rows.forEach((row) => {
-      layout.columns.forEach((col) => {
-        context.strokeRect(col.x, row.y, col.width, row.height);
-      });
-    });
+    // Grid lines are shared by adjacent cells, so draw one horizontal and
+    // vertical line per row/column instead of one rectangle per cell.
+    layout.rows.forEach((row) => context.strokeRect(
+      GUTTER_WIDTH + ROW_HEADER_WIDTH, row.y, layout.width - GUTTER_WIDTH - ROW_HEADER_WIDTH, row.height,
+    ));
+    layout.columns.forEach((col) => context.strokeRect(
+      col.x, GUTTER_HEIGHT + COLUMN_HEADER_HEIGHT, col.width, layout.height - GUTTER_HEIGHT - COLUMN_HEADER_HEIGHT,
+    ));
   }
 
   function drawCells(context, sheet, layout) {
@@ -383,47 +389,37 @@
       });
     });
 
-    layout.rows.forEach((row) => {
-      layout.columns.forEach((col) => {
-        const key = `${row.index}:${col.index}`;
-        const merge = mergeMap.get(key);
-        if (merge && (merge.startRow !== row.index || merge.startCol !== col.index)) {
-          return;
-        }
-        const cell = cellMap.get(key);
-        if (merge) {
-          const mergeKey = `${merge.startRow}:${merge.startCol}:${merge.endRow}:${merge.endCol}`;
-          if (drawnMerges.has(mergeKey)) {
-            return;
-          }
-          drawnMerges.add(mergeKey);
-          const startRow = layout.rowMap.get(merge.startRow);
-          const startCol = layout.columnMap.get(merge.startCol);
-          const endRow = layout.rowMap.get(merge.endRow);
-          const endCol = layout.columnMap.get(merge.endCol);
-          if (!startRow || !startCol || !endRow || !endCol) {
-            return;
-          }
-          const rect = {
-            x: startCol.x,
-            y: startRow.y,
-            width: endCol.x + endCol.width - startCol.x,
-            height: endRow.y + endRow.height - startRow.y,
-          };
-          drawCell(context, cell, rect);
-        } else if (cell) {
-          const merge = mergeMap.get(key);
-          const mergeKey = merge && `${merge.startRow}:${merge.startCol}:${merge.endRow}:${merge.endCol}`;
-          const textRect = merge
-            ? textRects.get(`${merge.startRow}:${merge.startCol}`) || { x: col.x, y: row.y, width: col.width, height: row.height }
-            : textRects.get(key) || { x: col.x, y: row.y, width: col.width, height: row.height };
-          if (mergeKey && drawnMerges.has(mergeKey)) return;
-          if (mergeKey) drawnMerges.add(mergeKey);
-          drawCell(context, cell, { x: col.x, y: row.y, width: col.width, height: row.height },
-            textRect,
-            merge ? textRect : getTextOverflowRect(cell, row, col, layout, cellMap, mergeMap));
-        }
-      });
+    sheet.cells.forEach((cell) => {
+      const row = layout.rowMap.get(cell.row);
+      const col = layout.columnMap.get(cell.col);
+      if (!row || !col) return;
+      const key = `${row.index}:${col.index}`;
+      const merge = mergeMap.get(key);
+      if (merge && (merge.startRow !== row.index || merge.startCol !== col.index)) return;
+      if (cell.value === undefined && !cell.richText) {
+        if (!cell.fill && !cell.border?.top && !cell.border?.right && !cell.border?.bottom && !cell.border?.left) return;
+      }
+      if (merge) {
+        const mergeKey = `${merge.startRow}:${merge.startCol}:${merge.endRow}:${merge.endCol}`;
+        if (drawnMerges.has(mergeKey)) return;
+        drawnMerges.add(mergeKey);
+        const startRow = layout.rowMap.get(merge.startRow);
+        const startCol = layout.columnMap.get(merge.startCol);
+        const endRow = layout.rowMap.get(merge.endRow);
+        const endCol = layout.columnMap.get(merge.endCol);
+        if (!startRow || !startCol || !endRow || !endCol) return;
+        const rect = {
+          x: startCol.x,
+          y: startRow.y,
+          width: endCol.x + endCol.width - startCol.x,
+          height: endRow.y + endRow.height - startRow.y,
+        };
+        drawCell(context, cell, rect);
+      } else {
+        drawCell(context, cell, { x: col.x, y: row.y, width: col.width, height: row.height },
+          textRects.get(key) || { x: col.x, y: row.y, width: col.width, height: row.height },
+          getTextOverflowRect(cell, row, col, layout, cellMap, mergeMap));
+      }
     });
   }
 

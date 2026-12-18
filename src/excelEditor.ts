@@ -45,7 +45,7 @@ export class ExcelEditorProvider
           for (const index of pendingSheets) await loadSheet(index);
           pendingSheets.clear();
         } else if (message.type === 'load-sheet' && workbook && Number.isInteger(message.index)) {
-          await loadSheet(message.index);
+          await loadSheet(message.index, message.requestId);
         } else if (message.type === 'load-sheet' && Number.isInteger(message.index)) {
           pendingSheets.add(message.index);
         }
@@ -55,9 +55,9 @@ export class ExcelEditorProvider
       }
     });
 
-    async function loadSheet(index: number): Promise<void> {
+    async function loadSheet(index: number, requestId?: number): Promise<void> {
       const model = await workbook!.loadSheet(index);
-      await webviewPanel.webview.postMessage({ type: 'sheet', index, model });
+      await webviewPanel.webview.postMessage({ type: 'sheet', index, requestId, model });
     }
   }
 
