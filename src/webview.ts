@@ -63,6 +63,25 @@ function drawRuns(runs:NonNullable<CellModel['runs']>,x:number,y:number,availabl
     if(run.underline||run.strike){const left=align==='right'?cursor-width:cursor;const metrics=context.measureText('Mg');context.beginPath();context.lineWidth=1;if(run.underline){context.moveTo(left,y+Math.max(1,metrics.actualBoundingBoxDescent*.35));context.lineTo(left+width,y+Math.max(1,metrics.actualBoundingBoxDescent*.35));}if(run.strike){const strikeY=y-metrics.actualBoundingBoxAscent*.35;context.moveTo(left,strikeY);context.lineTo(left+width,strikeY);}context.strokeStyle=run.color??'#000000';context.stroke();}cursor+=align==='right'?-width:width;}
   context.restore();
 }
+function drawRichRuns(runs:NonNullable<CellModel['runs']>,x:number,y:number,clipLeft:number,clipRight:number,clipTop:number,clipBottom:number,defaultSize=11):void {
+  context.save();context.beginPath();context.rect(clipLeft,clipTop,Math.max(0,clipRight-clipLeft),Math.max(0,clipBottom-clipTop));context.clip();context.textAlign='left';context.textBaseline='alphabetic';
+  let cursor=x;
+  for(const run of runs){context.font=fontString(run,false,defaultSize);context.fillStyle=run.color??'#000000';context.fillText(run.text,cursor,y);const width=context.measureText(run.text).width;const metrics=context.measureText('Mg');
+    if(run.underline||run.strike){context.beginPath();context.lineWidth=1;context.strokeStyle=run.color??'#000000';if(run.underline){const underlineY=y+Math.max(1,metrics.actualBoundingBoxDescent*.35);context.moveTo(cursor,underlineY);context.lineTo(cursor+width,underlineY);}if(run.strike){const strikeY=y-metrics.actualBoundingBoxAscent*.35;context.moveTo(cursor,strikeY);context.lineTo(cursor+width,strikeY);}context.stroke();}
+    cursor+=width;
+  }
+  context.restore();
+}
+function drawWrappedRuns(runs:NonNullable<CellModel['runs']>,x:number,y:number,clipLeft:number,clipRight:number,clipTop:number,clipBottom:number,defaultSize:number):void {
+  context.save();context.beginPath();context.rect(clipLeft,clipTop,Math.max(0,clipRight-clipLeft),Math.max(0,clipBottom-clipTop));context.clip();context.textAlign='left';context.textBaseline='alphabetic';
+  for(const run of runs){
+    context.font=fontString(run,false,defaultSize);context.fillStyle=run.color??'#000000';context.fillText(run.text,x,y);
+    const width=context.measureText(run.text).width,metrics=context.measureText('Mg');
+    if(run.underline||run.strike){context.beginPath();context.lineWidth=1;context.strokeStyle=run.color??'#000000';if(run.underline){const yy=y+Math.max(1,metrics.actualBoundingBoxDescent*.35);context.moveTo(x,yy);context.lineTo(x+width,yy);}if(run.strike){const yy=y-metrics.actualBoundingBoxAscent*.35;context.moveTo(x,yy);context.lineTo(x+width,yy);}context.stroke();}
+    x+=width;
+  }
+  context.restore();
+}
 function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,row:number,colPos:{start:number[];visible:boolean[]},rowPos:{start:number[];visible:boolean[]}):void {
   if(!cell.text)return;
   const merge=boundsForMerge(row,col,sheet!.merges);const endCol=merge?.endCol??col;const endRow=merge?.endRow??row;
@@ -72,7 +91,7 @@ function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,
   const paddingLeft=x+PADDING,paddingRight=x+w-PADDING;
   let clipLeft=paddingLeft,clipRight=paddingRight;
   if(!cell.wrap){
-    if(align==='left') {let c=col+1;while(c<sheet!.cols){if(!colPos.visible[c]){c++;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c++;}clipRight=Math.min(right,c<sheet!.cols?colPos.start[c]+OUTLINE+ROW_GUTTER:canvas.width);}
+    if(align==='left'&&!cell.shrinkToFit) {let c=col+1;while(c<sheet!.cols){if(!colPos.visible[c]){c++;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c++;}clipRight=c<sheet!.cols?colPos.start[c]+OUTLINE+ROW_GUTTER:Math.max(right,canvas.width);}
     else if(align==='right') {let c=col-1;while(c>=0){if(!colPos.visible[c]){c--;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c--;}clipLeft=Math.max(0,c>=0?colPos.start[c+1]+OUTLINE+ROW_GUTTER:clipLeft);}
   }
   const defaultSize=11;context.font=fontString(runs[0],false,defaultSize);
@@ -87,7 +106,7 @@ function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,
   if(cell.wrap){
     context.save();context.beginPath();context.rect(x,y,w,h);context.clip();
     let lineRuns:typeof runs=[];let lineWidth=0;let yy=y+PADDING+ascent+TEXT_Y_OFFSET;
-    const flush=()=>{if(lineRuns.length)drawRuns(lineRuns,paddingLeft,yy,Math.max(0,w-2*PADDING),'left',paddingLeft,paddingRight,y,y+h,defaultSize);lineRuns=[];lineWidth=0;};
+    const flush=()=>{if(lineRuns.length)drawWrappedRuns(lineRuns,paddingLeft,yy,paddingLeft,paddingRight,y,y+h,defaultSize);lineRuns=[];lineWidth=0;};
     for(const run of runs){
       context.font=fontString(run,false,defaultSize);
       for(const char of Array.from(run.text)){
@@ -99,6 +118,7 @@ function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,
     }
     flush();context.restore();
   }
+  else if(align==='left')drawRichRuns(runs,paddingLeft,baseline,clipLeft,clipRight,y,y+h,defaultSize);
   else drawRuns(runs,align==='right'?paddingRight:paddingLeft,baseline,Math.max(0,paddingRight-paddingLeft),align,clipLeft,Math.min(clipRight,bottom?canvas.width:canvas.width),y,y+h,defaultSize);
 }
 function drawOutline(meta:Map<number,DimensionModel>,count:number,pos:{start:number[];visible:boolean[]},axis:'row'|'col'):void {
@@ -116,7 +136,7 @@ function render():void {
   const rp=positions(sheet.rows,rows,sheet.defaultRowHeight||DEFAULT_ROW_HEIGHT,collapsedRows,!sheet.summaryBelow),cp=positions(sheet.cols,cols,sheet.defaultColWidth||DEFAULT_COL_WIDTH,collapsedCols,!sheet.summaryRight);
   const visibleCells=sheet.cells.filter(c=>rp.visible[c.row]&&cp.visible[c.col]);
   let width=OUTLINE+ROW_GUTTER+cp.start[sheet.cols],height=HEADER+rp.start[sheet.rows];
-  for(const cell of visibleCells){const w=sizeFor(cell.col,cols,sheet.defaultColWidth||DEFAULT_COL_WIDTH);if(cell.col===sheet.cols-1&&cell.text){context.font=cell.runs?.[0]?fontString(cell.runs[0]):'11pt Arial';width=Math.max(width,OUTLINE+ROW_GUTTER+cp.start[cell.col]+Math.max(w,context.measureText(cell.text).width+2*PADDING));}}
+  for(const cell of visibleCells){if(cell.wrap||cell.shrinkToFit||!cell.text)continue;const runs=cell.runs?.length?cell.runs:[{text:cell.text}];const textWidth=runs.reduce((total,run)=>{context.font=fontString(run);return total+context.measureText(run.text).width;},0);const start=OUTLINE+ROW_GUTTER+cp.start[cell.col];let c=cell.col+1;while(c<sheet.cols){if(!cp.visible[c]){c++;continue;}if(sheet.cells.some(v=>v.col===c&&v.row===cell.row&&v.text))break;c++;}const end=c<sheet.cols?OUTLINE+ROW_GUTTER+cp.start[c]:Number.POSITIVE_INFINITY;width=Math.max(width,Math.min(start+textWidth+2*PADDING,end));}
   const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));canvas.width=Math.ceil(width*dpr);canvas.height=Math.ceil(height*dpr);canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
   context.fillStyle='#FFFFFF';context.fillRect(0,0,width,height);
   context.font='11px Arial';context.textAlign='center';context.textBaseline='middle';context.fillStyle='#555';

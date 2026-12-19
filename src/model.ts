@@ -13,7 +13,7 @@ export interface CellBorderSide { style?: string; color?: string }
 export interface CellModel {
   row: number; col: number; text: string; runs?: RichTextRun[]; style: number;
   fill?: string; borders?: Partial<Record<'top'|'right'|'bottom'|'left', CellBorderSide>>;
-  horizontal?: string; vertical?: string; wrap?: boolean;
+  horizontal?: string; vertical?: string; wrap?: boolean; shrinkToFit?:boolean;
 }
 export interface DimensionModel { index: number; size: number; hidden: boolean; outline: number; }
 export interface MergeModel { startRow: number; startCol: number; endRow: number; endCol: number; }

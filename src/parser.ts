@@ -177,7 +177,7 @@ function parseSheet(root: XmlNode, name: string, shared: string[], styles: Style
       if(value && style?.fontId) { const font=styles.fonts[style.fontId]; if(font && !runs) runs=[{text:value,...font}]; }
       const fill=styles.fills[style?.fillId ?? 0]; const borders=styles.borders[style?.borderId ?? 0];
       const alignment=style?.alignment ?? {};
-      if(value || styleIndex!==0) cells.push({ ...coord, text:value, runs, style:styleIndex, fill, borders, horizontal:alignment.horizontal, vertical:alignment.vertical, wrap:bool(alignment.wrapText ?? '0') });
+      if(value || styleIndex!==0) cells.push({ ...coord, text:value, runs, style:styleIndex, fill, borders, horizontal:alignment.horizontal, vertical:alignment.vertical, wrap:bool(alignment.wrapText ?? '0'), shrinkToFit:bool(alignment.shrinkToFit??'0') });
     }
   }
   const cols=child(root,'cols')?.children.filter(n=>n.name==='col') ?? [];
