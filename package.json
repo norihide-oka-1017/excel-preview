@@ -2,7 +2,7 @@
   "name": "vscode-excel-preview",
   "displayName": "VSCode Excel Preview",
   "description": "Read-only Excel workbook preview with a Canvas renderer",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "publisher": "norihide-oka-1017",
   "license": "MIT",
   "repository": {
@@ -61,7 +61,7 @@
     "watch": "tsc -watch -p ./tsconfig.json",
     "test": "npm run build && node --test dist/test/*.test.js",
     "package": "npm run build && vsce package",
-    "archive": "git archive --format=zip --output=vscode-excel-preview-0.0.8.zip HEAD",
+    "archive": "git archive --format=zip --output=vscode-excel-preview-0.0.9.zip HEAD",
     "publish": "npm run package && npm run archive",
     "vscode:prepublish": "npm run typecheck && npm run build"
   },

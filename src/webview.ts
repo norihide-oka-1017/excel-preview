@@ -136,7 +136,7 @@ function render():void {
   const rp=positions(sheet.rows,rows,sheet.defaultRowHeight||DEFAULT_ROW_HEIGHT,collapsedRows,!sheet.summaryBelow),cp=positions(sheet.cols,cols,sheet.defaultColWidth||DEFAULT_COL_WIDTH,collapsedCols,!sheet.summaryRight);
   const visibleCells=sheet.cells.filter(c=>rp.visible[c.row]&&cp.visible[c.col]);
   let width=OUTLINE+ROW_GUTTER+cp.start[sheet.cols],height=HEADER+rp.start[sheet.rows];
-  for(const cell of visibleCells){if(cell.wrap||cell.shrinkToFit||!cell.text)continue;const runs=cell.runs?.length?cell.runs:[{text:cell.text}];const textWidth=runs.reduce((total,run)=>{context.font=fontString(run);return total+context.measureText(run.text).width;},0);const start=OUTLINE+ROW_GUTTER+cp.start[cell.col];let c=cell.col+1;while(c<sheet.cols){if(!cp.visible[c]){c++;continue;}if(sheet.cells.some(v=>v.col===c&&v.row===cell.row&&v.text))break;c++;}const end=c<sheet.cols?OUTLINE+ROW_GUTTER+cp.start[c]:Number.POSITIVE_INFINITY;width=Math.max(width,Math.min(start+textWidth+2*PADDING,end));}
+  for(const cell of visibleCells){if(cell.wrap||cell.shrinkToFit||!cell.text)continue;const runs=cell.runs?.length?cell.runs:[{text:cell.text}];const textWidth=runs.reduce((total,run)=>{context.font=fontString(run);return total+context.measureText(run.text).width;},0);const merge=boundsForMerge(cell.row,cell.col,sheet.merges);const start=OUTLINE+ROW_GUTTER+cp.start[cell.col];if(merge){const end=OUTLINE+ROW_GUTTER+cp.start[merge.endCol+1];width=Math.max(width,Math.min(start+textWidth+2*PADDING,end));continue;}let c=cell.col+1;while(c<sheet.cols){if(!cp.visible[c]){c++;continue;}if(sheet.cells.some(v=>v.col===c&&v.row===cell.row&&v.text))break;c++;}const end=c<sheet.cols?OUTLINE+ROW_GUTTER+cp.start[c]:Number.POSITIVE_INFINITY;width=Math.max(width,Math.min(start+textWidth+2*PADDING,end));}
   const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));canvas.width=Math.ceil(width*dpr);canvas.height=Math.ceil(height*dpr);canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
   context.fillStyle='#FFFFFF';context.fillRect(0,0,width,height);
   context.font='11px Arial';context.textAlign='center';context.textBaseline='middle';context.fillStyle='#555';
@@ -144,11 +144,11 @@ function render():void {
   for(let c=0;c<sheet.cols;c++)if(cp.visible[c]){const x=OUTLINE+ROW_GUTTER+cp.start[c],w=cp.start[c+1]-cp.start[c];context.fillStyle='#F3F3F3';context.fillRect(x,0,w,HEADER);context.strokeStyle='#D0D0D0';context.strokeRect(x+.5,.5,w,HEADER-.5);context.fillStyle='#555';let n=c+1,label='';while(n){const rem=(n-1)%26;label=String.fromCharCode(65+rem)+label;n=Math.floor((n-1)/26);}context.fillText(label,x+w/2,HEADER/2);}
   for(let r=0;r<sheet.rows;r++)if(rp.visible[r]){const y=HEADER+rp.start[r],h=rp.start[r+1]-rp.start[r];context.fillStyle='#F3F3F3';context.fillRect(OUTLINE,y,ROW_GUTTER,h);context.strokeStyle='#D0D0D0';context.strokeRect(OUTLINE+.5,y+.5,ROW_GUTTER-1,h);context.fillStyle='#555';context.fillText(String(r+1),OUTLINE+ROW_GUTTER/2,y+h/2);}
   const cells=new Map<string,CellModel>();for(const cell of visibleCells)cells.set(`${cell.row}:${cell.col}`,cell);
-  const cellRows=new Map<number,CellModel[]>();for(const cell of visibleCells){const list=cellRows.get(cell.row)??[];list.push(cell);cellRows.set(cell.row,list);}
   const mergeStarts=new Map<string,MergeModel>();for(const merge of sheet.merges)mergeStarts.set(`${merge.startRow}:${merge.startCol}`,merge);
   const rowMeta=indexMeta(sheet.rowMeta);
   for(let r=0;r<sheet.rows;r++)if(rp.visible[r]){
-    const rowCells=cellRows.get(r)??[];const colsToDraw=new Set(rowCells.map(c=>c.col));
+    const rowCells=sheet.cells.filter(cell=>cell.row===r);
+    const colsToDraw=new Set(rowCells.filter(cell=>!boundsForMerge(cell.row,cell.col,sheet!.merges)).map(cell=>cell.col));
     const rowStyle=rowMeta.get(r);
     if(rowStyle?.fill||rowStyle?.borders&&Object.keys(rowStyle.borders).length)for(let c=0;c<sheet.cols;c++)if(cp.visible[c])colsToDraw.add(c);
     for(const merge of sheet.merges)if(merge.startRow===r&&cp.visible[merge.startCol])colsToDraw.add(merge.startCol);
