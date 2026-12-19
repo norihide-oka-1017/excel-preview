@@ -115,10 +115,16 @@ function richRuns(node: XmlNode): RichTextRun[] {
     const props = child(run, 'rPr'); const font = child(props ?? { name:'',attrs:{},text:'',children:[] }, 'rFont');
     const size = Number(attr(child(props ?? {name:'',attrs:{},text:'',children:[]}, 'sz'), 'val'));
     return { text: child(run,'t')?.text ?? '', color: parseColor(child(props ?? {name:'',attrs:{},text:'',children:[]},'color')),
-      bold: props?.children.some(x => x.name === 'b'), italic: props?.children.some(x => x.name === 'i'),
-      underline: props?.children.some(x => x.name === 'u'), strike: props?.children.some(x => x.name === 'strike'),
+      bold: props?.children.some(x => x.name === 'b' && attr(x,'val','1')!=='0'), italic: props?.children.some(x => x.name === 'i' && attr(x,'val','1')!=='0'),
+      underline: props?.children.some(x => x.name === 'u' && attr(x,'val','single')!=='none'), strike: props?.children.some(x => x.name === 'strike' && attr(x,'val','1')!=='0'),
       fontSize: size || undefined, fontName: font ? attr(font,'val') : undefined };
   });
+}
+function sharedStringRuns(node:XmlNode):RichTextRun[] {
+  const runs=richRuns(node);
+  if(runs.length)return runs;
+  const text=textNode(node);
+  return text?[{text}]:[];
 }
 function textNode(node: XmlNode): string {
   // Shared strings may contain phonetic guide text (`rPh/t`). It is metadata
@@ -155,7 +161,7 @@ function formatNumber(value:string,formatCode:string|undefined):string {
   if(/[ymd]/i.test(section)&&number>=0&&number<2958466){const date=new Date(Date.UTC(1899,11,30)+number*86400000);if(/[hs]/i.test(section))return date.toISOString().replace('T',' ').slice(0,19);return `${date.getUTCFullYear()}-${String(date.getUTCMonth()+1).padStart(2,'0')}-${String(date.getUTCDate()).padStart(2,'0')}`;}
   return number.toLocaleString('en-US',{minimumFractionDigits:decimals,maximumFractionDigits:decimals,useGrouping:section.includes(',')});
 }
-function parseSheet(root: XmlNode, name: string, shared: string[], styles: Styles, warnings: string[]): SheetModel {
+function parseSheet(root: XmlNode, name: string, shared: string[], sharedRuns:RichTextRun[][], styles: Styles, warnings: string[]): SheetModel {
   const sheetData = child(root,'sheetData'); const cells: CellModel[]=[]; const rowMeta: DimensionModel[]=[]; const colMeta: DimensionModel[]=[];
   const format=child(root,'sheetFormatPr');
   const defaultRowHeight=Number(attr(format,'defaultRowHeight','15'))*4/3;
@@ -165,15 +171,21 @@ function parseSheet(root: XmlNode, name: string, shared: string[], styles: Style
   for(const r of rowNodes) {
     const row = Number(attr(r,'r','1')) - 1;
     if(row<0||row>=MAX_ROWS)continue;
-    rowMeta.push({index:row,size:Number(attr(r,'ht','15'))*4/3,hidden:bool(attr(r,'hidden')),outline:Number(attr(r,'outlineLevel','0'))});
+    const rowStyleIndex=Number(attr(r,'s','0'));const rowStyle=styles.xfs[rowStyleIndex];
+    rowMeta.push({index:row,size:Number(attr(r,'ht',attr(format,'defaultRowHeight','15')))*4/3,hidden:bool(attr(r,'hidden')),outline:Number(attr(r,'outlineLevel','0')),style:rowStyleIndex||undefined,fill:styles.fills[rowStyle?.fillId??0],borders:styles.borders[rowStyle?.borderId??0]});
     for(const c of r.children.filter(n=>n.name==='c')) {
       const coord=cellCoord(attr(c,'r')); const styleIndex=Number(attr(c,'s','0')); const style=styles.xfs[styleIndex];
       if(coord.row>=MAX_ROWS||coord.col>=MAX_COLS)continue;
       const type=attr(c,'t'); let value=''; let runs:RichTextRun[]|undefined;
       if(type==='inlineStr') { const is=child(c,'is'); runs=is?richRuns(is):[]; value=runs.length?runs.map(x=>x.text).join(''):is?textNode(is):''; }
-      else { const v=child(c,'v'); value=v?.text ?? ''; if(type==='s' && value) value=shared[Number(value)] ?? ''; else if(type==='b') value=value==='1'?'TRUE':'FALSE'; else if(type!=='str'&&type!=='e'&&value) value=formatNumber(value,styles.numFmts.get(style?.numFmtId??0)); }
+      else { const v=child(c,'v'); value=v?.text ?? ''; if(type==='s' && value) {const stringIndex=Number(value);value=shared[stringIndex] ?? '';runs=sharedRuns[stringIndex]?.map(run=>({...run}))} else if(type==='b') value=value==='1'?'TRUE':'FALSE'; else if(type!=='str'&&type!=='e'&&value) value=formatNumber(value,styles.numFmts.get(style?.numFmtId??0)); }
       value=value.replace(/^[ \t\r\n　]+|[ \t\r\n　]+$/g,'');
-      if(runs) { runs=runs.map(x=>({...x,text:x.text.replace(/^[ \t\r\n　]+|[ \t\r\n　]+$/g,'')})).filter(x=>x.text); if(!runs.length) runs=undefined; }
+      if(runs) {
+        runs=runs.map(x=>({...x}));
+        const first=runs.findIndex(x=>x.text.length>0);let last=-1;for(let i=runs.length-1;i>=0;i--)if(runs[i].text.length){last=i;break;}
+        if(first>=0){runs[first].text=runs[first].text.replace(/^[ \t\r\n　]+/g,'');runs[last].text=runs[last].text.replace(/[ \t\r\n　]+$/g,'');}
+        runs=runs.filter(x=>x.text.length>0);if(!runs.length)runs=undefined;
+      }
       if(value && style?.fontId) { const font=styles.fonts[style.fontId]; if(font && !runs) runs=[{text:value,...font}]; }
       const fill=styles.fills[style?.fillId ?? 0]; const borders=styles.borders[style?.borderId ?? 0];
       const alignment=style?.alignment ?? {};
@@ -196,6 +208,7 @@ export class WorkbookReader {
   private zip?: yauzl.ZipFile;
   private entryIndex:EntryIndex=new Map();
   private shared: string[]=[];
+  private sharedRuns:RichTextRun[][]=[];
   private styles: Styles={xfs:[],fills:[],borders:[],fonts:[],numFmts:new Map()};
   private readonly cache=new Map<number,SheetModel>();
   readonly warnings:string[]=[];
@@ -216,7 +229,7 @@ export class WorkbookReader {
       const reader=new WorkbookReader(uriPath,{sheets,activeSheet:activeId<sheets.length?activeId:0,warnings:[]}); reader.zip=zip;reader.entryIndex=entryIndex;
       const stylesRoot=common.get('xl/styles.xml'); reader.styles=parseStyles(stylesRoot);
       const stringsRoot=common.get('xl/sharedStrings.xml');
-      if(stringsRoot) for(const si of stringsRoot.children.filter(x=>x.name==='si')) reader.shared.push(textNode(si));
+      if(stringsRoot) for(const si of stringsRoot.children.filter(x=>x.name==='si')) {reader.shared.push(textNode(si));reader.sharedRuns.push(sharedStringRuns(si));}
       return reader;
     } catch(e) { zip.close(); throw e; }
   }
@@ -227,7 +240,7 @@ export class WorkbookReader {
     if(!this.zip) throw new Error('Workbook is closed.');
     const parts=await parseEntries(this.uriPath,this.entryIndex,[sheet.path],[sheet.path]);
     const root=parts.get(sheet.path);
-    const model=parseSheet(root!,sheet.name,this.shared,this.styles,this.warnings);
+    const model=parseSheet(root!,sheet.name,this.shared,this.sharedRuns,this.styles,this.warnings);
     this.cache.set(index,model); while(this.cache.size>4) this.cache.delete(this.cache.keys().next().value!);
     return model;
   }

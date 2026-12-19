@@ -146,16 +146,21 @@ function render():void {
   const cells=new Map<string,CellModel>();for(const cell of visibleCells)cells.set(`${cell.row}:${cell.col}`,cell);
   const cellRows=new Map<number,CellModel[]>();for(const cell of visibleCells){const list=cellRows.get(cell.row)??[];list.push(cell);cellRows.set(cell.row,list);}
   const mergeStarts=new Map<string,MergeModel>();for(const merge of sheet.merges)mergeStarts.set(`${merge.startRow}:${merge.startCol}`,merge);
+  const rowMeta=indexMeta(sheet.rowMeta);
   for(let r=0;r<sheet.rows;r++)if(rp.visible[r]){
     const rowCells=cellRows.get(r)??[];const colsToDraw=new Set(rowCells.map(c=>c.col));
+    const rowStyle=rowMeta.get(r);
+    if(rowStyle?.fill||rowStyle?.borders&&Object.keys(rowStyle.borders).length)for(let c=0;c<sheet.cols;c++)if(cp.visible[c])colsToDraw.add(c);
     for(const merge of sheet.merges)if(merge.startRow===r&&cp.visible[merge.startCol])colsToDraw.add(merge.startCol);
     for(const c of colsToDraw){if(!cp.visible[c])continue;
       const merge=mergeStarts.get(`${r}:${c}`);const cell=cells.get(`${r}:${c}`);const endRow=merge?.endRow??r,endCol=merge?.endCol??c;
       if(merge&&(!rp.visible[endRow]||!cp.visible[endCol]))continue;
       const x=OUTLINE+ROW_GUTTER+cp.start[c],y=HEADER+rp.start[r],w=cp.start[endCol+1]-cp.start[c],h=rp.start[endRow+1]-rp.start[r];
-      if(cell?.fill){context.fillStyle=cell.fill;context.fillRect(x,y,w,h);}
+      const fill=cell?.fill??rowStyle?.fill;
+      if(fill){context.fillStyle=fill;context.fillRect(x,y,w,h);}
       context.strokeStyle='#E5E5E5';context.lineWidth=.6;context.strokeRect(x,y,w,h);
-      if(cell?.borders)for(const [side,border] of Object.entries(cell.borders))if(border?.style)drawBorder(x,y,w,h,side,border.style,border.color??'#000000');
+      const borders={...rowStyle?.borders,...cell?.borders};
+      for(const [side,border] of Object.entries(borders))if(border?.style)drawBorder(x,y,w,h,side,border.style,border.color??'#000000');
       if(cell)drawText(cell,x,y,w,h,c,r,cp,rp);
     }
   }

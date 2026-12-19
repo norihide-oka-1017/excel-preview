@@ -15,7 +15,7 @@ export interface CellModel {
   fill?: string; borders?: Partial<Record<'top'|'right'|'bottom'|'left', CellBorderSide>>;
   horizontal?: string; vertical?: string; wrap?: boolean; shrinkToFit?:boolean;
 }
-export interface DimensionModel { index: number; size: number; hidden: boolean; outline: number; }
+export interface DimensionModel { index: number; size: number; hidden: boolean; outline: number; style?:number; fill?:string; borders?:Partial<Record<'top'|'right'|'bottom'|'left',CellBorderSide>>; }
 export interface MergeModel { startRow: number; startCol: number; endRow: number; endCol: number; }
 export interface SheetInfo { name: string; path: string; state: string; }
 export interface SheetModel {
