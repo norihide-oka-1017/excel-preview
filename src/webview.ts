@@ -15,7 +15,8 @@ let sheet:SheetModel|undefined;
 let activeIndex=0;
 let showHidden=false;
 const collapsedRows=new Set<number>(); const collapsedCols=new Set<number>();
-const HEADER=48,ROW_GUTTER=38,OUTLINE=18, PADDING=6;
+const HEADER=20,ROW_GUTTER=38,OUTLINE=18, PADDING=4;
+const TEXT_Y_OFFSET=6;
 
 function setLoading(value:boolean):void { loading.hidden=!value; }
 function setError(message:string):void { errorBox.textContent=message;errorBox.hidden=false; }
@@ -48,33 +49,57 @@ function drawBorder(x:number,y:number,w:number,h:number,side:string,style:string
   if(style==='double'&&(side==='left'||side==='right')){const xx=side==='left'?x+3:x+w-3;context.moveTo(xx,y);context.lineTo(xx,y+h);}
   context.stroke();context.setLineDash([]);
 }
-function fontString(run:CellModel['runs'] extends Array<infer U>|undefined?U:never,boldDefault=false):string {
+function fontString(run:CellModel['runs'] extends Array<infer U>|undefined?U:never,boldDefault=false,defaultSize=11):string {
   const r=run as {bold?:boolean;italic?:boolean;fontSize?:number;fontName?:string}|undefined;
-  return `${r?.italic?'italic ':''}${r?.bold??boldDefault?'bold ':''}${r?.fontSize??11}pt ${JSON.stringify(r?.fontName??'Arial')}`;
+  // Canvas CSS font sizes use CSS pixels. Excel stores font sizes in points.
+  const px=((r?.fontSize??defaultSize)*96)/72;
+  return `${r?.italic?'italic ':''}${r?.bold??boldDefault?'bold ':''}${px}px ${JSON.stringify(r?.fontName??'Arial')}`;
 }
-function drawRuns(runs:NonNullable<CellModel['runs']>,x:number,y:number,available:number,align:string,clipLeft:number,clipRight:number):void {
-  const total=runs.reduce((n,r)=>{context.font=fontString(r);return n+context.measureText(r.text).width;},0);
+function drawRuns(runs:NonNullable<CellModel['runs']>,x:number,y:number,available:number,align:string,clipLeft:number,clipRight:number,clipTop:number,clipBottom:number,defaultSize=11):void {
+  const total=runs.reduce((n,r)=>{context.font=fontString(r,false,defaultSize);return n+context.measureText(r.text).width;},0);
   let cursor=align==='right'?x+available-total:align==='center'?x+(available-total)/2:x;
-  context.save();context.beginPath();context.rect(clipLeft,y-30,Math.max(0,clipRight-clipLeft),50);context.clip();
-  for(const run of runs){context.font=fontString(run);context.fillStyle=run.color??'#000000';context.fillText(run.text,cursor,y);const width=context.measureText(run.text).width;
-    if(run.underline||run.strike){context.beginPath();context.lineWidth=1;if(run.underline){context.moveTo(cursor,y+2);context.lineTo(cursor+width,y+2);}if(run.strike){context.moveTo(cursor,y-5);context.lineTo(cursor+width,y-5);}context.strokeStyle=run.color??'#000000';context.stroke();}cursor+=width;}
+  context.save();context.beginPath();context.rect(clipLeft,clipTop,Math.max(0,clipRight-clipLeft),Math.max(0,clipBottom-clipTop));context.clip();context.textBaseline='alphabetic';
+  for(const run of runs){context.font=fontString(run,false,defaultSize);context.fillStyle=run.color??'#000000';context.textAlign=align==='right'?'right':'left';context.fillText(run.text,cursor,y);const width=context.measureText(run.text).width;
+    if(run.underline||run.strike){const left=align==='right'?cursor-width:cursor;const metrics=context.measureText('Mg');context.beginPath();context.lineWidth=1;if(run.underline){context.moveTo(left,y+Math.max(1,metrics.actualBoundingBoxDescent*.35));context.lineTo(left+width,y+Math.max(1,metrics.actualBoundingBoxDescent*.35));}if(run.strike){const strikeY=y-metrics.actualBoundingBoxAscent*.35;context.moveTo(left,strikeY);context.lineTo(left+width,strikeY);}context.strokeStyle=run.color??'#000000';context.stroke();}cursor+=align==='right'?-width:width;}
   context.restore();
 }
 function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,row:number,colPos:{start:number[];visible:boolean[]},rowPos:{start:number[];visible:boolean[]}):void {
   if(!cell.text)return;
   const merge=boundsForMerge(row,col,sheet!.merges);const endCol=merge?.endCol??col;const endRow=merge?.endRow??row;
   const right=colPos.start[endCol+1]+OUTLINE+ROW_GUTTER;const bottom=rowPos.start[endRow+1]+HEADER;
-  const direction=cell.horizontal??'general';const align=direction==='right'||direction==='distributed'?'right':direction==='center'||direction==='centerContinuous'?'center':'left';
+  const direction=cell.horizontal??'general';const align=direction==='right'?'right':direction==='center'||direction==='centerContinuous'?'center':'left';
+  const runs=cell.runs?.length?cell.runs:[{text:cell.text}];
   const paddingLeft=x+PADDING,paddingRight=x+w-PADDING;
   let clipLeft=paddingLeft,clipRight=paddingRight;
   if(!cell.wrap){
     if(align==='left') {let c=col+1;while(c<sheet!.cols){if(!colPos.visible[c]){c++;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c++;}clipRight=Math.min(right,c<sheet!.cols?colPos.start[c]+OUTLINE+ROW_GUTTER:canvas.width);}
     else if(align==='right') {let c=col-1;while(c>=0){if(!colPos.visible[c]){c--;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c--;}clipLeft=Math.max(0,c>=0?colPos.start[c+1]+OUTLINE+ROW_GUTTER:clipLeft);}
   }
-  const vertical=cell.vertical??'bottom';let baseline=y+h-4;if(vertical==='top')baseline=y+14;else if(vertical==='center'||vertical==='centerContinuous')baseline=y+h/2+4;
-  const runs=cell.runs?.length?cell.runs:[{text:cell.text}];
-  if(cell.wrap){context.save();context.beginPath();context.rect(x,y,w,h);context.clip();let line='',lineRuns:typeof runs=[];let yy=baseline;for(const run of runs){for(const token of run.text.split(/(\s+)/)){context.font=fontString(run);if(line&&context.measureText(line+token).width>w-2*PADDING){drawRuns(lineRuns,paddingLeft,yy,w-2*PADDING,'left',paddingLeft,paddingRight);yy+=14;line='';lineRuns=[];}line+=token;lineRuns.push({...run,text:token});}}if(line)drawRuns(lineRuns,paddingLeft,yy,w-2*PADDING,'left',paddingLeft,paddingRight);context.restore();}
-  else drawRuns(runs,align==='right'?x:paddingLeft,baseline,Math.max(0,paddingRight-paddingLeft),align,clipLeft,Math.min(clipRight,bottom?canvas.width:canvas.width));
+  const defaultSize=11;context.font=fontString(runs[0],false,defaultSize);
+  const metrics=context.measureText('Hg');
+  const ascent=metrics.actualBoundingBoxAscent||12,descent=metrics.actualBoundingBoxDescent||3;
+  const textHeight=ascent+descent;
+  const vertical=cell.vertical??'bottom';
+  const lineHeight=Math.max(14,Math.ceil(textHeight+2));
+  let baseline=y+(h-textHeight)/2+ascent+TEXT_Y_OFFSET;
+  if(vertical==='top')baseline=y+PADDING+ascent+TEXT_Y_OFFSET;
+  else if(vertical==='bottom')baseline=y+h-PADDING-descent+TEXT_Y_OFFSET;
+  if(cell.wrap){
+    context.save();context.beginPath();context.rect(x,y,w,h);context.clip();
+    let lineRuns:typeof runs=[];let lineWidth=0;let yy=y+PADDING+ascent+TEXT_Y_OFFSET;
+    const flush=()=>{if(lineRuns.length)drawRuns(lineRuns,paddingLeft,yy,Math.max(0,w-2*PADDING),'left',paddingLeft,paddingRight,y,y+h,defaultSize);lineRuns=[];lineWidth=0;};
+    for(const run of runs){
+      context.font=fontString(run,false,defaultSize);
+      for(const char of Array.from(run.text)){
+        if((char==='\n'||char==='\r')){flush();yy+=lineHeight;continue;}
+        const charWidth=context.measureText(char).width;
+        if(lineWidth>0&&lineWidth+charWidth>w-2*PADDING){flush();yy+=lineHeight;}
+        lineRuns.push({...run,text:char});lineWidth+=charWidth;
+      }
+    }
+    flush();context.restore();
+  }
+  else drawRuns(runs,align==='right'?paddingRight:paddingLeft,baseline,Math.max(0,paddingRight-paddingLeft),align,clipLeft,Math.min(clipRight,bottom?canvas.width:canvas.width),y,y+h,defaultSize);
 }
 function drawOutline(meta:Map<number,DimensionModel>,count:number,pos:{start:number[];visible:boolean[]},axis:'row'|'col'):void {
   const groups=new Map<string,{first:number;last:number;level:number}>();
@@ -92,7 +117,7 @@ function render():void {
   const visibleCells=sheet.cells.filter(c=>rp.visible[c.row]&&cp.visible[c.col]);
   let width=OUTLINE+ROW_GUTTER+cp.start[sheet.cols],height=HEADER+rp.start[sheet.rows];
   for(const cell of visibleCells){const w=sizeFor(cell.col,cols,sheet.defaultColWidth||DEFAULT_COL_WIDTH);if(cell.col===sheet.cols-1&&cell.text){context.font=cell.runs?.[0]?fontString(cell.runs[0]):'11pt Arial';width=Math.max(width,OUTLINE+ROW_GUTTER+cp.start[cell.col]+Math.max(w,context.measureText(cell.text).width+2*PADDING));}}
-  const dpr=Math.max(1,Math.min(2,devicePixelRatio));canvas.width=Math.ceil(width*dpr);canvas.height=Math.ceil(height*dpr);canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
+  const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));canvas.width=Math.ceil(width*dpr);canvas.height=Math.ceil(height*dpr);canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
   context.fillStyle='#FFFFFF';context.fillRect(0,0,width,height);
   context.font='11px Arial';context.textAlign='center';context.textBaseline='middle';context.fillStyle='#555';
   context.fillText('☰',ROW_GUTTER/2,HEADER/2);

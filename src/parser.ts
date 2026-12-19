@@ -120,7 +120,16 @@ function richRuns(node: XmlNode): RichTextRun[] {
       fontSize: size || undefined, fontName: font ? attr(font,'val') : undefined };
   });
 }
-function textNode(node: XmlNode): string { return descendants(node, 't').map(t => t.text).join(''); }
+function textNode(node: XmlNode): string {
+  // Shared strings may contain phonetic guide text (`rPh/t`). It is metadata
+  // for ruby annotations and must not be appended to the visible cell value.
+  const collect=(current:XmlNode):string=>{
+    if(current.name==='rPh'||current.name==='phoneticPr')return '';
+    if(current.name==='t')return current.text;
+    return current.children.map(collect).join('');
+  };
+  return collect(node);
+}
 
 interface StyleDef { fillId: number; borderId: number; fontId: number; numFmtId:number; alignment: Record<string,string>; }
 interface Styles { xfs: StyleDef[]; fills: (string | undefined)[]; borders: Record<string, CellBorderSide>[]; fonts: Array<Partial<RichTextRun>>; numFmts:Map<number,string>; }
