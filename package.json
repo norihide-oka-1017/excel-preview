@@ -13,8 +13,32 @@
     "vscode": "^1.85.0"
   },
   "main": "./dist/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onCustomEditor:excelPreview.editor"
+  ],
   "contributes": {
+    "commands": [
+      {
+        "command": "excelPreview.open",
+        "title": "Excel Preview: Open Read-Only Preview"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "excelPreview.open",
+          "when": "resourceExtname == .xlsx || resourceExtname == .xlsm",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "excelPreview.open",
+          "when": "resourceExtname == .xlsx || resourceExtname == .xlsm",
+          "group": "navigation"
+        }
+      ]
+    },
     "customEditors": [
       {
         "viewType": "excelPreview.editor",
@@ -32,21 +56,25 @@
     ]
   },
   "scripts": {
-    "build": "tsc -p ./tsconfig.json",
+    "build": "tsc -p ./tsconfig.json && node ./node_modules/esbuild/bin/esbuild src/webview.ts --bundle --platform=browser --target=es2022 --outfile=dist/webview.js",
     "typecheck": "tsc --noEmit -p ./tsconfig.json",
     "watch": "tsc -watch -p ./tsconfig.json",
     "test": "npm run build && node --test dist/test/*.test.js",
-    "package": "vsce package",
-    "archive": "git archive --format=zip --output=vscode-excel-preview-0.0.7.zip HEAD",
+    "package": "npm run build && vsce package",
+    "archive": "git archive --format=zip --output=vscode-excel-preview-0.0.8.zip HEAD",
     "publish": "npm run package && npm run archive",
     "vscode:prepublish": "npm run typecheck && npm run build"
   },
   "dependencies": {
+    "saxes": "^6.0.0",
+    "yauzl": "^3.2.0"
   },
   "devDependencies": {
+    "@types/yauzl": "^2.10.3",
     "@types/node": "^20.17.0",
     "@types/vscode": "^1.85.0",
     "esbuild": "^0.28.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "@vscode/vsce": "^3.2.1"
   }
 }
