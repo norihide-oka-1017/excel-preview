@@ -9,11 +9,13 @@ const loading=document.querySelector<HTMLElement>('#loading')!;
 const errorBox=document.querySelector<HTMLElement>('#error')!;
 const status=document.querySelector<HTMLElement>('#status')!;
 const hiddenButton=document.querySelector<HTMLButtonElement>('#toggleHidden')!;
+const gridlinesToggle=document.querySelector<HTMLInputElement>('#toggleGridlines')!;
 const viewport=document.querySelector<HTMLElement>('#viewport')!;
 let workbook:WorkbookModel|undefined;
 let sheet:SheetModel|undefined;
 let activeIndex=0;
 let showHidden=false;
+let showGridlines=false;
 const collapsedRows=new Set<number>(); const collapsedCols=new Set<number>();
 const HEADER=20,ROW_GUTTER=38,OUTLINE=18, PADDING=4;
 const TEXT_Y_OFFSET=6;
@@ -146,6 +148,7 @@ function render():void {
   const cells=new Map<string,CellModel>();for(const cell of visibleCells)cells.set(`${cell.row}:${cell.col}`,cell);
   const mergeStarts=new Map<string,MergeModel>();for(const merge of sheet.merges)mergeStarts.set(`${merge.startRow}:${merge.startCol}`,merge);
   const rowMeta=indexMeta(sheet.rowMeta);
+  const textCells:{cell:CellModel;x:number;y:number;w:number;h:number;col:number;row:number}[]=[];
   for(let r=0;r<sheet.rows;r++)if(rp.visible[r]){
     const rowCells=sheet.cells.filter(cell=>cell.row===r);
     const colsToDraw=new Set(rowCells.filter(cell=>!boundsForMerge(cell.row,cell.col,sheet!.merges)).map(cell=>cell.col));
@@ -158,12 +161,13 @@ function render():void {
       const x=OUTLINE+ROW_GUTTER+cp.start[c],y=HEADER+rp.start[r],w=cp.start[endCol+1]-cp.start[c],h=rp.start[endRow+1]-rp.start[r];
       const fill=cell?.fill??rowStyle?.fill;
       if(fill){context.fillStyle=fill;context.fillRect(x,y,w,h);}
-      context.strokeStyle='#E5E5E5';context.lineWidth=.6;context.strokeRect(x,y,w,h);
+      if(showGridlines){context.strokeStyle='#E5E5E5';context.lineWidth=.6;context.strokeRect(x,y,w,h);}
       const borders={...rowStyle?.borders,...cell?.borders};
       for(const [side,border] of Object.entries(borders))if(border?.style)drawBorder(x,y,w,h,side,border.style,border.color??'#000000');
-      if(cell)drawText(cell,x,y,w,h,c,r,cp,rp);
+      if(cell?.text)textCells.push({cell,x,y,w,h,col:c,row:r});
     }
   }
+  for(const item of textCells)drawText(item.cell,item.x,item.y,item.w,item.h,item.col,item.row,cp,rp);
   drawOutline(rows,sheet.rows,rp,'row');drawOutline(cols,sheet.cols,cp,'col');
   status.textContent=`${sheet.rows} rows × ${sheet.cols} columns`;
 }
@@ -172,6 +176,7 @@ function renderTabs():void {
   workbook.sheets.forEach((item,index)=>{const button=document.createElement('button');button.type='button';button.className='tab';button.textContent=item.name;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(index===activeIndex));button.disabled=item.state==='hidden';button.addEventListener('click',()=>{activeIndex=index;setLoading(true);errorBox.hidden=true;vscode.postMessage({type:'selectSheet',index});renderTabs();});tabs.append(button);});
 }
 hiddenButton.addEventListener('click',()=>{showHidden=!showHidden;hiddenButton.setAttribute('aria-pressed',String(showHidden));hiddenButton.textContent=showHidden?'Hide hidden rows and columns':'Show hidden rows and columns';render();});
+gridlinesToggle.addEventListener('change',()=>{showGridlines=gridlinesToggle.checked;render();});
 canvas.addEventListener('click',event=>{
   if(!sheet)return;const rect=canvas.getBoundingClientRect();const x=event.clientX-rect.left,y=event.clientY-rect.top;const rows=indexMeta(sheet.rowMeta),cols=indexMeta(sheet.colMeta);
   const rp=positions(sheet.rows,rows,sheet.defaultRowHeight||DEFAULT_ROW_HEIGHT,collapsedRows,!sheet.summaryBelow),cp=positions(sheet.cols,cols,sheet.defaultColWidth||DEFAULT_COL_WIDTH,collapsedCols,!sheet.summaryRight);
