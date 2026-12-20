@@ -162,8 +162,27 @@ function render():void {
       const fill=cell?.fill??rowStyle?.fill;
       if(fill){context.fillStyle=fill;context.fillRect(x,y,w,h);}
       if(showGridlines){context.strokeStyle='#E5E5E5';context.lineWidth=.6;context.strokeRect(x,y,w,h);}
-      const borders={...rowStyle?.borders,...cell?.borders};
-      for(const [side,border] of Object.entries(borders))if(border?.style)drawBorder(x,y,w,h,side,border.style,border.color??'#000000');
+      if(merge){
+        const drawEdge=(edgeRow:number,edgeCol:number,side:'top'|'right'|'bottom'|'left')=>{
+          const edgeCell=cells.get(`${edgeRow}:${edgeCol}`);
+          const border=edgeCell?.borders?.[side]??rowMeta.get(edgeRow)?.borders?.[side];
+          if(!border?.style)return;
+          const edgeX=OUTLINE+ROW_GUTTER+cp.start[edgeCol],edgeY=HEADER+rp.start[edgeRow];
+          const edgeW=cp.start[edgeCol+1]-cp.start[edgeCol],edgeH=rp.start[edgeRow+1]-rp.start[edgeRow];
+          drawBorder(edgeX,edgeY,edgeW,edgeH,side,border.style,border.color??'#000000');
+        };
+        for(let edgeCol=merge.startCol;edgeCol<=merge.endCol;edgeCol++){
+          drawEdge(merge.startRow,edgeCol,'top');
+          drawEdge(merge.endRow,edgeCol,'bottom');
+        }
+        for(let edgeRow=merge.startRow;edgeRow<=merge.endRow;edgeRow++){
+          drawEdge(edgeRow,merge.startCol,'left');
+          drawEdge(edgeRow,merge.endCol,'right');
+        }
+      }else{
+        const borders={...rowStyle?.borders,...cell?.borders};
+        for(const [side,border] of Object.entries(borders))if(border?.style)drawBorder(x,y,w,h,side,border.style,border.color??'#000000');
+      }
       if(cell?.text)textCells.push({cell,x,y,w,h,col:c,row:r});
     }
   }
