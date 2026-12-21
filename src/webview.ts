@@ -11,6 +11,7 @@ const errorBox=document.querySelector<HTMLElement>('#error')!;
 const status=document.querySelector<HTMLElement>('#status')!;
 const hiddenButton=document.querySelector<HTMLButtonElement>('#toggleHidden')!;
 const gridlinesToggle=document.querySelector<HTMLInputElement>('#toggleGridlines')!;
+const virtualScrollToggle=document.querySelector<HTMLInputElement>('#toggleVirtualScroll')!;
 const viewport=document.querySelector<HTMLElement>('#viewport')!;
 let workbook:WorkbookModel|undefined;
 let sheet:SheetModel|undefined;
@@ -18,6 +19,7 @@ let cellsByRow:CellModel[][]=[];
 let activeIndex=0;
 let showHidden=false;
 let showGridlines=false;
+let virtualScroll=false;
 const collapsedRows=new Set<number>(); const collapsedCols=new Set<number>();
 const HEADER=20,ROW_GUTTER=38,OUTLINE=18, PADDING=4;
 const TEXT_Y_OFFSET=6;
@@ -146,15 +148,15 @@ function render():void {
   const visibleCells=sheet.cells;
   let width=OUTLINE+ROW_GUTTER+cp.start[sheet.cols];
   const viewportHeight=Math.max(1,viewport.clientHeight),scrollTop=viewport.scrollTop;
-  const firstRow=sheet.rows?lowerBound(rp.start,Math.max(0,scrollTop-HEADER)):0;
-  const lastRow=sheet.rows?Math.min(sheet.rows,lowerBound(rp.start,Math.max(0,scrollTop+viewportHeight-HEADER))+1):0;
-  const overscan=30,drawFirst=Math.max(0,firstRow-overscan),drawLast=Math.min(sheet.rows,lastRow+overscan);
+  const firstRow=virtualScroll&&sheet.rows?lowerBound(rp.start,Math.max(0,scrollTop-HEADER)):0;
+  const lastRow=virtualScroll&&sheet.rows?Math.min(sheet.rows,lowerBound(rp.start,Math.max(0,scrollTop+viewportHeight-HEADER))+1):sheet.rows;
+  const overscan=30,drawFirst=virtualScroll?Math.max(0,firstRow-overscan):0,drawLast=virtualScroll?Math.min(sheet.rows,lastRow+overscan):sheet.rows;
   // Keep the absolutely positioned canvas at the viewport origin while its parent scrolls.
-  const originY=scrollTop,height=viewportHeight;
+  const originY=virtualScroll?scrollTop:0,height=virtualScroll?viewportHeight:HEADER+rp.start[sheet.rows];
   for(const cell of visibleCells){if(cell.wrap||cell.shrinkToFit||!cell.text)continue;const runs=cell.runs?.length?cell.runs:[{text:cell.text}];const textWidth=runs.reduce((total,run)=>{context.font=fontString(run);return total+context.measureText(run.text).width;},0);const merge=boundsForMerge(cell.row,cell.col,sheet.merges);const start=OUTLINE+ROW_GUTTER+cp.start[cell.col];if(merge){const end=OUTLINE+ROW_GUTTER+cp.start[merge.endCol+1];width=Math.max(width,Math.min(start+textWidth+2*PADDING,end));continue;}let c=cell.col+1;while(c<sheet.cols){if(!cp.visible[c]){c++;continue;}if((cellsByRow[cell.row]??[]).some(v=>v.col===c&&v.text))break;c++;}const end=c<sheet.cols?OUTLINE+ROW_GUTTER+cp.start[c]:Number.POSITIVE_INFINITY;width=Math.max(width,Math.min(start+textWidth+2*PADDING,end));}
   sheetSpace.style.height=`${Math.max(HEADER+viewportHeight,HEADER+rp.start[sheet.rows])}px`;
   sheetSpace.style.width=`${Math.ceil(width)}px`;
-  canvas.style.top=`${scrollTop}px`;
+  canvas.style.top=`${virtualScroll?scrollTop:0}px`;
   const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));canvas.width=Math.ceil(width*dpr);canvas.height=Math.ceil(height*dpr);canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
   context.fillStyle='#FFFFFF';context.fillRect(0,0,width,height);
   context.font='11px Arial';context.textAlign='center';context.textBaseline='middle';context.fillStyle='#555';
@@ -230,10 +232,11 @@ function renderTabs():void {
 }
 hiddenButton.addEventListener('click',()=>{showHidden=!showHidden;hiddenButton.setAttribute('aria-pressed',String(showHidden));hiddenButton.textContent=showHidden?'Hide hidden rows and columns':'Show hidden rows and columns';render();});
 gridlinesToggle.addEventListener('change',()=>{showGridlines=gridlinesToggle.checked;render();});
+virtualScrollToggle.addEventListener('change',()=>{virtualScroll=virtualScrollToggle.checked;viewport.scrollTop=0;render();});
 let renderFrame=0;
 viewport.addEventListener('scroll',()=>{if(renderFrame)return;renderFrame=requestAnimationFrame(()=>{renderFrame=0;render();});},{passive:true});
 viewport.addEventListener('wheel',event=>{
-  if(!sheet||event.deltaY===0)return;
+  if(!virtualScroll||!sheet||event.deltaY===0)return;
   const rows=indexMeta(sheet.rowMeta),rp=positions(sheet.rows,rows,sheet.defaultRowHeight||DEFAULT_ROW_HEIGHT,collapsedRows,!sheet.summaryBelow);
   const first=lowerBound(rp.start,Math.max(0,viewport.scrollTop-HEADER));
   const steps=Math.max(1,Math.ceil(Math.abs(event.deltaY)/40)),direction=Math.sign(event.deltaY);
