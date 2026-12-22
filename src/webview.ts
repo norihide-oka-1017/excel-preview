@@ -16,6 +16,7 @@ const viewport=document.querySelector<HTMLElement>('#viewport')!;
 let workbook:WorkbookModel|undefined;
 let sheet:SheetModel|undefined;
 let cellsByRow:CellModel[][]=[];
+let textColsByRow:number[][]=[];
 let activeIndex=0;
 let showHidden=false;
 let showGridlines=false;
@@ -97,8 +98,8 @@ function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,
   const paddingLeft=x+PADDING,paddingRight=x+w-PADDING;
   let clipLeft=paddingLeft,clipRight=paddingRight;
   if(!cell.wrap){
-    if(align==='left'&&!cell.shrinkToFit) {let c=col+1;while(c<sheet!.cols){if(!colPos.visible[c]){c++;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c++;}clipRight=c<sheet!.cols?colPos.start[c]+OUTLINE+ROW_GUTTER:Math.max(right,canvas.width);}
-    else if(align==='right') {let c=col-1;while(c>=0){if(!colPos.visible[c]){c--;continue;}if(sheet!.cells.some(v=>v.col===c&&v.row===row&&v.text))break;c--;}clipLeft=Math.max(0,c>=0?colPos.start[c+1]+OUTLINE+ROW_GUTTER:clipLeft);}
+    if(align==='left'&&!cell.shrinkToFit) {let c=sheet!.cols;const textCols=textColsByRow[row]??[];let low=0,high=textCols.length;while(low<high){const mid=(low+high)>>>1;if(textCols[mid]<col+1)low=mid+1;else high=mid;}for(let i=low;i<textCols.length;i++){const candidate=textCols[i];if(candidate>=sheet!.cols)break;if(colPos.visible[candidate]){c=candidate;break;}}clipRight=c<sheet!.cols?colPos.start[c]+OUTLINE+ROW_GUTTER:Math.max(right,canvas.width);}
+    else if(align==='right') {let c=-1;const textCols=textColsByRow[row]??[];let low=0,high=textCols.length;while(low<high){const mid=(low+high)>>>1;if(textCols[mid]<col)low=mid+1;else high=mid;}for(let i=low-1;i>=0;i--){const candidate=textCols[i];if(colPos.visible[candidate]){c=candidate;break;}}clipLeft=Math.max(0,c>=0?colPos.start[c+1]+OUTLINE+ROW_GUTTER:clipLeft);}
   }
   const defaultSize=11;context.font=fontString(runs[0],false,defaultSize);
   const metrics=context.measureText('Hg');
@@ -254,7 +255,7 @@ window.addEventListener('message',event=>{
   const message=event.data;
   if(message.type==='loading')setLoading(Boolean(message.loading));
   else if(message.type==='workbook'){workbook=message.workbook as WorkbookModel;activeIndex=workbook.activeSheet;renderTabs();}
-  else if(message.type==='sheet'){sheet=message.sheet as SheetModel;cellsByRow=Array.from({length:sheet.rows},()=>[]);for(const cell of sheet.cells)cellsByRow[cell.row]?.push(cell);activeIndex=message.index;collapsedRows.clear();collapsedCols.clear();errorBox.hidden=true;renderTabs();render();}
+  else if(message.type==='sheet'){sheet=message.sheet as SheetModel;cellsByRow=Array.from({length:sheet.rows},()=>[]);textColsByRow=Array.from({length:sheet.rows},()=>[]);for(const cell of sheet.cells){cellsByRow[cell.row]?.push(cell);if(cell.text)textColsByRow[cell.row]?.push(cell.col);}for(const columns of textColsByRow)columns.sort((a,b)=>a-b);activeIndex=message.index;collapsedRows.clear();collapsedCols.clear();errorBox.hidden=true;renderTabs();render();}
   else if(message.type==='error'){errorBox.textContent=String(message.message);errorBox.hidden=false;}
 });
 window.addEventListener('resize',()=>{if(renderFrame)cancelAnimationFrame(renderFrame);renderFrame=0;render();});
