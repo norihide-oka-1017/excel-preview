@@ -200,7 +200,7 @@ function parseSheet(root: XmlNode, name: string, shared: string[], sharedRuns:Ri
   const maxCol=Math.max(-1,...cells.map(x=>x.col),...merges.map(x=>x.endCol));
   const summaryBelow=attr(child(root,'sheetPr')&&child(child(root,'sheetPr')!,'outlinePr'),'summaryBelow','1')!=='0';
   const summaryRight=attr(child(root,'sheetPr')&&child(child(root,'sheetPr')!,'outlinePr'),'summaryRight','1')!=='0';
-  if(maxRow+1>MAX_ROWS||maxCol+1>MAX_COLS) throw new Error(`Sheet “${name}” exceeds the supported range (${MAX_ROWS} rows × ${MAX_COLS} columns). Used range is ${maxRow+1} rows × ${maxCol+1} columns.`);
+  if(maxRow+1>MAX_ROWS||maxCol+1>MAX_COLS) throw new Error(`Sheet  E{name} Eexceeds the supported range (${MAX_ROWS} rows ÁE${MAX_COLS} columns). Used range is ${maxRow+1} rows ÁE${maxCol+1} columns.`);
   return {name,rows:maxRow+1,cols:maxCol+1,cells,rowMeta,colMeta,merges,summaryBelow,summaryRight,warnings,defaultRowHeight,defaultColWidth};
 }
 
@@ -211,10 +211,14 @@ export class WorkbookReader {
   private sharedRuns:RichTextRun[][]=[];
   private styles: Styles={xfs:[],fills:[],borders:[],fonts:[],numFmts:new Map()};
   private readonly cache=new Map<number,SheetModel>();
+  legacySheets?:SheetModel[];
   readonly warnings:string[]=[];
   private constructor(private readonly uriPath:string,private readonly workbook:WorkbookModel){}
+  static fromLegacy(path:string,workbook:WorkbookModel):WorkbookReader{return new WorkbookReader(path,workbook);}
 
   static async open(uriPath:string):Promise<WorkbookReader> {
+    const signature=Buffer.alloc(8);const file=await fs.open(uriPath,'r');try{await file.read(signature,0,8,0);}finally{await file.close();}
+    if(signature.equals(Buffer.from('d0cf11e0a1b11ae1','hex')))return openLegacyWorkbook(uriPath);
     const zip=await openZip(uriPath);
     try {
       const entryIndex=await scanEntries(zip);
@@ -237,6 +241,7 @@ export class WorkbookReader {
   async loadSheet(index:number):Promise<SheetModel> {
     const cached=this.cache.get(index); if(cached) return cached;
     const sheet=this.workbook.sheets[index]; if(!sheet) throw new Error(`Unknown sheet index: ${index}`);
+    if(this.legacySheets)return this.legacySheets[index];
     if(!this.zip) throw new Error('Workbook is closed.');
     const parts=await parseEntries(this.uriPath,this.entryIndex,[sheet.path],[sheet.path]);
     const root=parts.get(sheet.path);
@@ -245,4 +250,58 @@ export class WorkbookReader {
     return model;
   }
   dispose():void { this.zip?.close(); this.zip=undefined; this.cache.clear(); this.shared=[]; }
+}
+
+type BiffRecord={id:number;data:Buffer};
+type BiffSheet={name:string;offset:number;state:number;type:number};
+function compoundStreams(buffer:Buffer):Map<string,Buffer>{
+  if(buffer.length<512||!buffer.subarray(0,8).equals(Buffer.from('d0cf11e0a1b11ae1','hex')))throw new Error('Invalid OLE Compound File header.');
+  const sectorSize=1<<buffer.readUInt16LE(30),miniSectorSize=1<<buffer.readUInt16LE(32);if(sectorSize<512||sectorSize>4096)throw new Error('Unsupported OLE sector size.');
+  const sector=(id:number)=>{const offset=(id+1)*sectorSize;if(offset<sectorSize||offset+sectorSize>buffer.length)throw new Error('Invalid OLE sector chain.');return buffer.subarray(offset,offset+sectorSize);};
+  const FREE=0xffffffff,END=0xfffffffe,FAT=0xfffffffd,DIF=0xfffffffc;const fat:number[]=[];let difat:number[]=[];
+  for(let i=0;i<109;i++){const x=buffer.readUInt32LE(76+i*4);if(x!==FREE)difat.push(x);}
+  let next=buffer.readUInt32LE(68),difCount=buffer.readUInt32LE(72);for(let i=0;i<difCount;i++){const block=sector(next);for(let p=0;p<sectorSize-4;p+=4){const x=block.readUInt32LE(p);if(x!==FREE)difat.push(x);}next=block.readUInt32LE(sectorSize-4);}
+  for(const id of difat.slice(0,buffer.readUInt32LE(44))){const block=sector(id);for(let p=0;p<sectorSize;p+=4)fat.push(block.readUInt32LE(p));}
+  const readChain=(start:number,table:number[],limit=buffer.length):Buffer=>{const parts:Buffer[]=[];let id=start,total=0;const seen=new Set<number>();while(id!==END&&id!==FREE){if(id>=table.length||seen.has(id)||parts.length>buffer.length/sectorSize)throw new Error('Invalid or cyclic OLE stream chain.');seen.add(id);const part=sector(id);parts.push(part);total+=part.length;if(total>limit+sectorSize)throw new Error('OLE stream exceeds its declared size.');id=table[id];}return Buffer.concat(parts,total);};
+  const directory=readChain(buffer.readUInt32LE(48),fat);const entries:Array<{name:string;type:number;start:number;size:number}>=[];
+  for(let p=0;p+128<=directory.length;p+=128){const n=directory.readUInt16LE(p+64);if(n<2)continue;const name=directory.subarray(p,p+n-2).toString('utf16le');entries.push({name,type:directory[p+66],start:directory.readUInt32LE(p+116),size:Number(directory.readBigUInt64LE(p+120))});}
+  const root=entries[0];const miniFat:Buffer=buffer.readUInt32LE(60)===END?Buffer.alloc(0):readChain(buffer.readUInt32LE(60),fat,buffer.readUInt32LE(64)*sectorSize);const miniTable:number[]=[];for(let p=0;p+4<=miniFat.length;p+=4)miniTable.push(miniFat.readUInt32LE(p));
+  const miniStream=root&&root.size?readChain(root.start,fat,root.size).subarray(0,root.size):Buffer.alloc(0);const result=new Map<string,Buffer>();
+  for(const e of entries){if(e.type!==2||!e.size)continue;const chain=e.size<buffer.readUInt32LE(56)?(()=>{const parts:Buffer[]=[];let id=e.start;const seen=new Set<number>();while(id!==END&&id!==FREE){if(id>=miniTable.length||seen.has(id))throw new Error('Invalid OLE mini stream chain.');seen.add(id);const off=id*miniSectorSize;parts.push(miniStream.subarray(off,off+miniSectorSize));id=miniTable[id];}return Buffer.concat(parts);})():readChain(e.start,fat,e.size);result.set(e.name,chain.subarray(0,e.size));}
+  void FAT;void DIF;return result;
+}
+function records(buffer:Buffer,start=0,end=buffer.length):BiffRecord[]{const out:BiffRecord[]=[];for(let p=start;p+4<=end;){const id=buffer.readUInt16LE(p),n=buffer.readUInt16LE(p+2);if(p+4+n>end)break;out.push({id,data:buffer.subarray(p+4,p+4+n)});p+=4+n;if(id===0x000a)break;}return out;}
+function biffString(b:Buffer,p:number,chars:number,flags:number):{text:string;next:number}{const wide=!!(flags&1),rich=!!(flags&8),ext=!!(flags&4);let runs=0,extLen=0;if(rich){runs=b.readUInt16LE(p);p+=2;}if(ext){extLen=b.readUInt32LE(p);p+=4;}const byteLen=chars*(wide?2:1);let text=b.subarray(p,p+byteLen).toString(wide?'utf16le':'latin1');p+=byteLen+runs*4+extLen;return{text,next:p};}
+function parseBiffString(data:Buffer):string{if(data.length<3)return '';const chars=data.readUInt16LE(0),flags=data[2];try{return biffString(data,3,chars,flags).text;}catch{return '';}}
+const BIFF_DEFAULT_COLORS=['#000000','#FFFFFF','#FF0000','#00FF00','#0000FF','#FFFF00','#FF00FF','#00FFFF','#800000','#008000','#000080','#808000','#800080','#008080','#C0C0C0','#808080','#9999FF','#993366','#FFFFCC','#CCFFFF','#660066','#FF8080','#0066CC','#CCCCFF','#000080','#FF00FF','#FFFF00','#00FFFF','#800080','#800000','#008080','#0000FF','#00CCFF','#CCFFFF','#CCFFCC','#FFFF99','#99CCFF','#FF99CC','#CC99FF','#FFCC99','#3366FF','#33CCCC','#99CC00','#FFCC00','#FF9900','#FF6600','#666699','#969696','#003366','#339966','#003300','#333300','#993300','#993366','#333399','#333333'];
+function biffColor(index:number,palette:string[]=BIFF_DEFAULT_COLORS):string|undefined{if(index===0x40||index===0x7f)return '#000000';if(index===0x41)return '#FFFFFF';return palette[index&0x7f];}
+function biffFontColor(index:number,palette:string[]):string|undefined{if(index===0x7fff||index===9||index===10)return '#000000';return biffColor(index,palette);}
+function biffBorderStyle(code:number):string|undefined{return [undefined,'thin','medium','dashed','dotted','thick','double','hair','mediumDashed','dashDot','mediumDashDot','dashDotDot','mediumDashDotDot','slantDashDot'][code];}
+type BiffXf={font:number;fmt:number;align:number;fill:number;border:number;border2:number;fillColor:number;fillBackground:number;pattern:number;borderColors:number[]};
+function addBiffCell(cells:CellModel[],row:number,col:number,style:number,text:string,xfs:BiffXf[],fonts:Array<Partial<RichTextRun>>,palette:string[]):void{const f=xfs[style],font=fonts[f?.font??0],b1=f?.border??0,b2=f?.border2??0;const borders:CellModel['borders']={};const edgeBits=[b1&15,(b1>>4)&15,(b1>>8)&15,(b2>>4)&15];for(let i=0;i<4;i++){const kind=biffBorderStyle(edgeBits[i]);if(kind)borders[['left','right','top','bottom'][i] as 'left'|'right'|'top'|'bottom']={style:kind,color:biffColor(f?.borderColors[i],palette)};}const fill=f?.pattern===1?biffColor(f.fillColor,palette):undefined;cells.push({row,col,text,style,runs:text&&font?[{text,...font}]:undefined,horizontal:['general','left','center','right','fill','justify','centerContinuous','distributed'][f?.align&7],vertical:['top','center','bottom','justify','distributed'][(f?.align>>4)&7],wrap:!!(f?.align&8),fill,borders:Object.keys(borders).length?borders:undefined});}
+function biffFormat(value:number,fmt:number):string{if(fmt===9)return `${value*100}%`;if(fmt===10)return `${(value*100).toFixed(2)}%`;if(fmt===14)return new Date(Date.UTC(1899,11,30)+value*86400000).toISOString().slice(0,10);if(fmt===1)return String(Math.trunc(value));if(fmt===2)return value.toFixed(2);if(fmt===3)return Math.trunc(value).toLocaleString('en-US');if(fmt===4)return value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return String(value);}
+async function openLegacyWorkbook(uriPath:string):Promise<WorkbookReader>{
+  const data=await fs.readFile(uriPath),streams=compoundStreams(data),wb=streams.get('Workbook')??streams.get('Book');if(!wb)throw new Error('OLE file does not contain an Excel Workbook stream.');const rec=records(wb),sheets:BiffSheet[]=[];let sst:string[]=[];const formats=new Map<number,string>();let xf:BiffXf[]=[];let fonts:Array<Partial<RichTextRun>>=[],palette:string[]=[...BIFF_DEFAULT_COLORS];
+  for(const r of rec)if(r.id===0x0092&&r.data.length>=2){const d=r.data,count=d.readUInt16LE(0),custom:string[]=[];for(let c=0;c<count&&2+c*4+3<d.length;c++){const p=2+c*4;custom.push(`#${[d[p],d[p+1],d[p+2]].map(v=>v.toString(16).padStart(2,'0')).join('').toUpperCase()}`);}palette=BIFF_DEFAULT_COLORS.slice(0,8).concat(custom);}
+  for(let i=0;i<rec.length;i++){const r=rec[i],d=r.data;if(r.id===0x0085&&d.length>=8){const n=d[6],flag=d[7];let name='Sheet';try{name=biffString(d,8,n,flag&1?1:0).text;}catch{}sheets.push({name,offset:d.readUInt32LE(0),state:d[4],type:d[5]});}else if(r.id===0x00fc){const unique=d.readUInt32LE(4),arr:string[]=[];let p=8;for(let si=0;si<unique&&si<100000&&p+3<=d.length;si++){try{const n=d.readUInt16LE(p),flags=d[p+2],v=biffString(d,p+3,n,flags);arr.push(v.text);p=v.next;}catch{break;}}sst=arr;}
+    else if(r.id===0x041e&&d.length>=3)formats.set(d.readUInt16LE(0),parseBiffString(d.subarray(2)));
+    else if(r.id===0x0031&&d.length>=16){if(fonts.length===4)fonts.push({fontName:'Arial',fontSize:10,color:'#000000'});const height=d.readUInt16LE(0),options=d.readUInt16LE(2),color=d.readUInt16LE(4),underline=d[10],nameLen=d[14],nameFlags=d[15];let name='Arial';try{name=biffString(d,16,nameLen,nameFlags).text||name;}catch{}fonts.push({bold:(options&0x01)!==0,italic:(options&0x02)!==0,strike:(options&0x08)!==0,underline:underline!==0,fontSize:height/20||undefined,fontName:name,color:biffFontColor(color,palette)});}
+    else if(r.id===0x0092&&d.length>=2){const count=d.readUInt16LE(0),custom:string[]=[];for(let c=0;c<count&&2+c*4+3<d.length;c++){const p=2+c*4;custom.push(`#${[d[p],d[p+1],d[p+2]].map(v=>v.toString(16).padStart(2,'0')).join('').toUpperCase()}`);}palette=BIFF_DEFAULT_COLORS.slice(0,8).concat(custom);}
+    else if(r.id===0x00e0&&d.length>=20){const border1=d.readUInt32LE(10),border2=d.readUInt32LE(14),fillBits=d.readUInt16LE(18);xf.push({font:d.readUInt16LE(0),fmt:d.readUInt16LE(2),align:d.readUInt16LE(6),fill:d.readUInt16LE(14),border:border1,border2,fillColor:fillBits&0x7f,fillBackground:(fillBits>>7)&0x7f,pattern:(border2>>>26)&0x3f,borderColors:[(border1>>>16)&0x7f,(border1>>>23)&0x7f,(border2>>>0)&0x7f,(border2>>>7)&0x7f]});}
+  }
+  if(!sheets.length)throw new Error('Workbook contains no readable worksheets.');const reader=WorkbookReader.fromLegacy(uriPath,{sheets:sheets.map(s=>({name:s.name,path:String(s.offset),state:s.state===0?'visible':s.state===1?'hidden':'veryHidden'})),activeSheet:0,warnings:[]});reader.legacySheets=[];
+  const formatsById=new Map<number,string>();for(const [id,format]of formats)formatsById.set(id,format);
+  for(const info of sheets){const rs=records(wb,info.offset),cells:CellModel[]=[],rowMeta:DimensionModel[]=[],colMeta:DimensionModel[]=[],merges:MergeModel[]=[];let maxRow=-1,maxCol=-1,defaultRowHeight=20,defaultColWidth=64;const rows=new Map<number,DimensionModel>();
+    let declaredRows=0,declaredCols=0;
+    for(let i=0;i<rs.length;i++){const r=rs[i],d=r.data;if(r.id===0x0200&&d.length>=10){declaredRows=Math.min(MAX_ROWS,d.readUInt32LE(0));declaredCols=Math.min(MAX_COLS,d.readUInt16LE(8));}
+      else if(r.id===0x0208&&d.length>=16){const row=d.readUInt16LE(0),flags=d.readUInt16LE(12),rowStyle=d.readUInt16LE(14)&0x0fff;if(row<MAX_ROWS){rows.set(row,{index:row,size:(d.readUInt16LE(6)||300)/20*4/3,hidden:!!(flags&0x20),outline:flags&7,style:rowStyle||undefined});}}
+      else if(r.id===0x007d&&d.length>=12){const a=d.readUInt16LE(0),z=d.readUInt16LE(2),width=d.readUInt16LE(4)*7/256+5,flags=d.readUInt16LE(8);for(let c=a;c<=z&&c<MAX_COLS;c++)colMeta.push({index:c,size:width,hidden:!!(flags&1),outline:(flags>>8)&7,style:d.readUInt16LE(10)||undefined});}
+      else if(r.id===0x00e5&&d.length>=2){const n=d.readUInt16LE(0);for(let j=0;j<n&&d.length>=2+(j+1)*8;j++){const p=2+j*8,sr=d.readUInt16LE(p),er=d.readUInt16LE(p+2),sc=d.readUInt16LE(p+4),ec=d.readUInt16LE(p+6);if(er<MAX_ROWS&&ec<MAX_COLS)merges.push({startRow:sr,startCol:sc,endRow:er,endCol:ec});}}
+      else if([0x0201,0x00be,0x0204,0x00fd,0x0203,0x027e,0x00bd,0x0006].includes(r.id)&&d.length>=6){const row=d.readUInt16LE(0),col=d.readUInt16LE(2),style=d.readUInt16LE(4);if(row>=MAX_ROWS||col>=MAX_COLS)continue;if(r.id===0x00be&&d.length>=8){const last=d.readUInt16LE(d.length-2);for(let p=4,c=col;c<=last&&p+2<d.length-2;c++,p+=2)addBiffCell(cells,row,c,d.readUInt16LE(p),'' ,xf,fonts,palette);maxRow=Math.max(maxRow,row);maxCol=Math.max(maxCol,last);continue;}if(r.id===0x0201){addBiffCell(cells,row,col,style,'',xf,fonts,palette);maxRow=Math.max(maxRow,row);maxCol=Math.max(maxCol,col);continue;}let text='';if(r.id===0x00fd&&d.length>=10)text=sst[d.readUInt32LE(6)]??'';else if(r.id===0x0204&&d.length>=9){const n=d[6],flag=d[7];try{text=biffString(d,8,n,flag&1?1:0).text;}catch{}}else if(r.id===0x0203&&d.length>=14)text=biffFormat(d.readDoubleLE(6),xf[style]?.fmt??0);else if(r.id===0x027e&&d.length>=10){const rk=d.readUInt32LE(6),fmt=xf[style]?.fmt??0;let v:number;if(rk&2)v=(rk>>2)<<0;else{const tmp=Buffer.alloc(8);tmp.writeUInt32LE(rk&0xfffffffc,4);v=tmp.readDoubleLE(0);}if(rk&1)v/=100;text=fmt===0?String(v):biffFormat(v,fmt);}else if(r.id===0x0006&&d.length>=14){const v=d.readDoubleLE(6);text=biffFormat(v,xf[style]?.fmt??0);}else if(r.id===0x00bd&&d.length>=6){const last=d.readUInt16LE(4);for(let p=6,c=col;c<=last&&p+2<=d.length;c++,p+=6){const ix=d.readUInt16LE(p),v=d.readDoubleLE(p+2);addBiffCell(cells,row,c,ix,biffFormat(v,xf[ix]?.fmt??0),xf,fonts,palette);}maxRow=Math.max(maxRow,row);maxCol=Math.max(maxCol,last);continue;}
+        addBiffCell(cells,row,col,style,text,xf,fonts,palette);maxRow=Math.max(maxRow,row);maxCol=Math.max(maxCol,col);
+      }
+    }
+    rowMeta.push(...rows.values());maxRow=Math.max(maxRow,...merges.map(m=>m.endRow),declaredRows-1);maxCol=Math.max(maxCol,...merges.map(m=>m.endCol),declaredCols-1);reader.legacySheets.push({name:info.name,rows:maxRow+1,cols:maxCol+1,cells,rowMeta,colMeta,merges,summaryBelow:true,summaryRight:true,warnings:['Legacy .xls preview supports core BIFF8 cells and basic formatting.'],defaultRowHeight,defaultColWidth});
+  }
+  return reader;
 }

@@ -58,7 +58,7 @@ export function activate(context:vscode.ExtensionContext):void {
   context.subscriptions.push(vscode.window.registerCustomEditorProvider('excelPreview.editor',provider,{webviewOptions:{retainContextWhenHidden:true},supportsMultipleEditorsPerDocument:false}));
   context.subscriptions.push(vscode.commands.registerCommand('excelPreview.open',async(uri?:vscode.Uri)=>{
     const target=uri??vscode.window.activeTextEditor?.document.uri;
-    if(!target){await vscode.window.showErrorMessage('Select an .xlsx or .xlsm file to preview.');return;}
+    if(!target){await vscode.window.showErrorMessage('Select an .xls, .xlsx or .xlsm file to preview.');return;}
     await vscode.commands.executeCommand('vscode.openWith',target,'excelPreview.editor',vscode.ViewColumn.Active);
   }));
 }
