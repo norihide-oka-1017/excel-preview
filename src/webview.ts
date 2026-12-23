@@ -127,7 +127,21 @@ function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,
     flush();context.restore();
   }
   else if(align==='left')drawRichRuns(runs,paddingLeft,baseline,clipLeft,clipRight,y,y+h,defaultSize);
-  else drawRuns(runs,align==='right'?paddingRight:paddingLeft,baseline,0,align,clipLeft,canvas.width,y,y+h,defaultSize);
+  else if(align==='right')drawRuns(runs,paddingRight,baseline,0,align,clipLeft,canvas.width,y,y+h,defaultSize);
+  else {
+    // Centered text may extend into adjacent empty cells, like spreadsheet apps do.
+    // Stop at the nearest occupied cell on either side, or at the merged range edges.
+    let centerClipLeft=merge?x:0,centerClipRight=merge?x+w:canvas.width;
+    if(!merge){
+      const textCols=textColsByRow[row]??[];
+      for(let i=0;i<textCols.length;i++){
+        const candidate=textCols[i];
+        if(candidate<col&&colPos.visible[candidate])centerClipLeft=Math.max(centerClipLeft,colPos.start[candidate+1]+OUTLINE+ROW_GUTTER);
+        else if(candidate>col&&colPos.visible[candidate]){centerClipRight=colPos.start[candidate]+OUTLINE+ROW_GUTTER;break;}
+      }
+    }
+    drawRuns(runs,paddingLeft,baseline,Math.max(0,paddingRight-paddingLeft),align,centerClipLeft,centerClipRight,y,y+h,defaultSize);
+  }
 }
 function drawOutline(meta:Map<number,DimensionModel>,count:number,pos:{start:number[];visible:boolean[]},axis:'row'|'col'):void {
   const groups=new Map<string,{first:number;last:number;level:number}>();
