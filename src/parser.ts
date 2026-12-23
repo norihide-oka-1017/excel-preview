@@ -126,6 +126,10 @@ function sharedStringRuns(node:XmlNode):RichTextRun[] {
   const text=textNode(node);
   return text?[{text}]:[];
 }
+function applyDefaultRunColor(runs:RichTextRun[]|undefined,color:string|undefined):RichTextRun[]|undefined {
+  if(!runs||!color)return runs;
+  return runs.map(run=>({...run,color:run.color??color}));
+}
 function textNode(node: XmlNode): string {
   // Shared strings may contain phonetic guide text (`rPh/t`). It is metadata
   // for ruby annotations and must not be appended to the visible cell value.
@@ -186,7 +190,7 @@ function parseSheet(root: XmlNode, name: string, shared: string[], sharedRuns:Ri
         if(first>=0){runs[first].text=runs[first].text.replace(/^[ \t\r\n　]+/g,'');runs[last].text=runs[last].text.replace(/[ \t\r\n　]+$/g,'');}
         runs=runs.filter(x=>x.text.length>0);if(!runs.length)runs=undefined;
       }
-      if(value && style?.fontId) { const font=styles.fonts[style.fontId]; if(font && !runs) runs=[{text:value,...font}]; }
+      if(value && style?.fontId) { const font=styles.fonts[style.fontId]; if(font){if(!runs)runs=[{text:value,...font}];else runs=applyDefaultRunColor(runs,font.color);} }
       const fill=styles.fills[style?.fillId ?? 0]; const borders=styles.borders[style?.borderId ?? 0];
       const alignment=style?.alignment ?? {};
       if(value || styleIndex!==0) cells.push({ ...coord, text:value, runs, style:styleIndex, fill, borders, horizontal:alignment.horizontal, vertical:alignment.vertical, wrap:bool(alignment.wrapText ?? '0'), shrinkToFit:bool(alignment.shrinkToFit??'0') });
@@ -278,7 +282,7 @@ function biffColor(index:number,palette:string[]=BIFF_DEFAULT_COLORS):string|und
 function biffFontColor(index:number,palette:string[]):string|undefined{if(index===0x7fff||index===9||index===10)return '#000000';return biffColor(index,palette);}
 function biffBorderStyle(code:number):string|undefined{return [undefined,'thin','medium','dashed','dotted','thick','double','hair','mediumDashed','dashDot','mediumDashDot','dashDotDot','mediumDashDotDot','slantDashDot'][code];}
 type BiffXf={font:number;fmt:number;align:number;fill:number;border:number;border2:number;fillColor:number;fillBackground:number;pattern:number;borderColors:number[]};
-function addBiffCell(cells:CellModel[],row:number,col:number,style:number,text:string,xfs:BiffXf[],fonts:Array<Partial<RichTextRun>>,palette:string[]):void{const f=xfs[style],font=fonts[f?.font??0],b1=f?.border??0,b2=f?.border2??0;const borders:CellModel['borders']={};const edgeBits=[b1&15,(b1>>4)&15,(b1>>8)&15,(b2>>4)&15];for(let i=0;i<4;i++){const kind=biffBorderStyle(edgeBits[i]);if(kind)borders[['left','right','top','bottom'][i] as 'left'|'right'|'top'|'bottom']={style:kind,color:biffColor(f?.borderColors[i],palette)};}const fill=f?.pattern===1?biffColor(f.fillColor,palette):undefined;cells.push({row,col,text,style,runs:text&&font?[{text,...font}]:undefined,horizontal:['general','left','center','right','fill','justify','centerContinuous','distributed'][f?.align&7],vertical:['top','center','bottom','justify','distributed'][(f?.align>>4)&7],wrap:!!(f?.align&8),fill,borders:Object.keys(borders).length?borders:undefined});}
+function addBiffCell(cells:CellModel[],row:number,col:number,style:number,text:string,xfs:BiffXf[],fonts:Array<Partial<RichTextRun>>,palette:string[]):void{const f=xfs[style],font=fonts[f?.font??0],b1=f?.border??0,b2=f?.border2??0;const borders:CellModel['borders']={};const edgeBits=[b1&15,(b1>>4)&15,(b1>>8)&15,(b2>>4)&15];for(let i=0;i<4;i++){const kind=biffBorderStyle(edgeBits[i]);if(kind)borders[['left','right','top','bottom'][i] as 'left'|'right'|'top'|'bottom']={style:kind,color:biffColor(f?.borderColors[i],palette)};}const fill=f?.pattern?biffColor(f.fillColor,palette):undefined;cells.push({row,col,text,style,runs:text&&font?[{text,...font}]:undefined,horizontal:['general','left','center','right','fill','justify','centerContinuous','distributed'][f?.align&7],vertical:['top','center','bottom','justify','distributed'][(f?.align>>4)&7],wrap:!!(f?.align&8),fill,borders:Object.keys(borders).length?borders:undefined});}
 function biffFormat(value:number,fmt:number):string{if(fmt===9)return `${value*100}%`;if(fmt===10)return `${(value*100).toFixed(2)}%`;if(fmt===14)return new Date(Date.UTC(1899,11,30)+value*86400000).toISOString().slice(0,10);if(fmt===1)return String(Math.trunc(value));if(fmt===2)return value.toFixed(2);if(fmt===3)return Math.trunc(value).toLocaleString('en-US');if(fmt===4)return value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return String(value);}
 async function openLegacyWorkbook(uriPath:string):Promise<WorkbookReader>{
   const data=await fs.readFile(uriPath),streams=compoundStreams(data),wb=streams.get('Workbook')??streams.get('Book');if(!wb)throw new Error('OLE file does not contain an Excel Workbook stream.');const rec=records(wb),sheets:BiffSheet[]=[];let sst:string[]=[];const formats=new Map<number,string>();let xf:BiffXf[]=[];let fonts:Array<Partial<RichTextRun>>=[],palette:string[]=[...BIFF_DEFAULT_COLORS];
