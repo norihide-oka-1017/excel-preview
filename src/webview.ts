@@ -64,7 +64,8 @@ function fontString(run:CellModel['runs'] extends Array<infer U>|undefined?U:nev
 }
 function drawRuns(runs:NonNullable<CellModel['runs']>,x:number,y:number,available:number,align:string,clipLeft:number,clipRight:number,clipTop:number,clipBottom:number,defaultSize=11):void {
   const total=runs.reduce((n,r)=>{context.font=fontString(r,false,defaultSize);return n+context.measureText(r.text).width;},0);
-  let cursor=align==='right'?x+available-total:align==='center'?x+(available-total)/2:x;
+  // For right aligned runs, x is the right edge. Move left after each run.
+  let cursor=align==='right'?x:align==='center'?x+(available-total)/2:x;
   context.save();context.beginPath();context.rect(clipLeft,clipTop,Math.max(0,clipRight-clipLeft),Math.max(0,clipBottom-clipTop));context.clip();context.textBaseline='alphabetic';
   for(const run of runs){context.font=fontString(run,false,defaultSize);context.fillStyle=run.color??'#000000';context.textAlign=align==='right'?'right':'left';context.fillText(run.text,cursor,y);const width=context.measureText(run.text).width;
     if(run.underline||run.strike){const left=align==='right'?cursor-width:cursor;const metrics=context.measureText('Mg');context.beginPath();context.lineWidth=1;if(run.underline){context.moveTo(left,y+Math.max(1,metrics.actualBoundingBoxDescent*.35));context.lineTo(left+width,y+Math.max(1,metrics.actualBoundingBoxDescent*.35));}if(run.strike){const strikeY=y-metrics.actualBoundingBoxAscent*.35;context.moveTo(left,strikeY);context.lineTo(left+width,strikeY);}context.strokeStyle=run.color??'#000000';context.stroke();}cursor+=align==='right'?-width:width;}
@@ -126,7 +127,7 @@ function drawText(cell:CellModel,x:number,y:number,w:number,h:number,col:number,
     flush();context.restore();
   }
   else if(align==='left')drawRichRuns(runs,paddingLeft,baseline,clipLeft,clipRight,y,y+h,defaultSize);
-  else drawRuns(runs,align==='right'?paddingRight:paddingLeft,baseline,Math.max(0,paddingRight-paddingLeft),align,clipLeft,Math.min(clipRight,bottom?canvas.width:canvas.width),y,y+h,defaultSize);
+  else drawRuns(runs,align==='right'?paddingRight:paddingLeft,baseline,0,align,clipLeft,canvas.width,y,y+h,defaultSize);
 }
 function drawOutline(meta:Map<number,DimensionModel>,count:number,pos:{start:number[];visible:boolean[]},axis:'row'|'col'):void {
   const groups=new Map<string,{first:number;last:number;level:number}>();
