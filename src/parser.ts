@@ -200,8 +200,10 @@ function parseSheet(root: XmlNode, name: string, shared: string[], sharedRuns:Ri
   for(const c of cols) { const from=Number(attr(c,'min','1'))-1,to=Math.min(MAX_COLS-1,Number(attr(c,'max',attr(c,'min','1')))-1); for(let i=Math.max(0,from);i<=to;i++) colMeta.push({index:i,size:Number(attr(c,'width','8.43'))*7+5,hidden:bool(attr(c,'hidden')),outline:Number(attr(c,'outlineLevel','0'))}); }
   const merges:MergeModel[]=[];
   for(const m of descendants(root,'mergeCell')) { const [a,b]=attr(m,'ref').split(':'); if(!a||!b) continue; const start=cellCoord(a),end=cellCoord(b); if(end.row>=MAX_ROWS||end.col>=MAX_COLS)continue; merges.push({startRow:start.row,startCol:start.col,endRow:end.row,endCol:end.col}); }
-  const maxRow=Math.max(-1,...cells.map(x=>x.row),...merges.map(x=>x.endRow));
-  const maxCol=Math.max(-1,...cells.map(x=>x.col),...merges.map(x=>x.endCol));
+  // Avoid spreading large worksheet arrays into Math.max arguments.
+  let maxRow=-1,maxCol=-1;
+  for(const cell of cells) { if(cell.row>maxRow)maxRow=cell.row; if(cell.col>maxCol)maxCol=cell.col; }
+  for(const merge of merges) { if(merge.endRow>maxRow)maxRow=merge.endRow; if(merge.endCol>maxCol)maxCol=merge.endCol; }
   const summaryBelow=attr(child(root,'sheetPr')&&child(child(root,'sheetPr')!,'outlinePr'),'summaryBelow','1')!=='0';
   const summaryRight=attr(child(root,'sheetPr')&&child(child(root,'sheetPr')!,'outlinePr'),'summaryRight','1')!=='0';
   if(maxRow+1>MAX_ROWS||maxCol+1>MAX_COLS) throw new Error(`Sheet  E{name} Eexceeds the supported range (${MAX_ROWS} rows ÁE${MAX_COLS} columns). Used range is ${maxRow+1} rows ÁE${maxCol+1} columns.`);
