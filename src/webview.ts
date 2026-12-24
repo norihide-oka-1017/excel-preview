@@ -173,7 +173,11 @@ function render():void {
   sheetSpace.style.height=`${Math.max(HEADER+viewportHeight,HEADER+rp.start[sheet.rows])}px`;
   sheetSpace.style.width=`${Math.ceil(width)}px`;
   canvas.style.top=`${virtualScroll?scrollTop:0}px`;
-  const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));canvas.width=Math.ceil(width*dpr);canvas.height=Math.ceil(height*dpr);canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
+  const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));
+  const pixelWidth=Math.ceil(width*dpr),pixelHeight=Math.ceil(height*dpr);
+  if(pixelWidth>32767||pixelHeight>32767){setError(`Canvasのサイズがブラウザーの上限を超えています（${pixelWidth} × ${pixelHeight}px）。仮想スクロールをONにすると表示できます。`);return;}
+  if(errorBox.textContent.startsWith('Canvasのサイズが'))errorBox.hidden=true;
+  canvas.width=pixelWidth;canvas.height=pixelHeight;canvas.style.width=`${Math.ceil(width)}px`;canvas.style.height=`${Math.ceil(height)}px`;context.setTransform(dpr,0,0,dpr,0,0);
   context.fillStyle='#FFFFFF';context.fillRect(0,0,width,height);
   context.font='11px Arial';context.textAlign='center';context.textBaseline='middle';context.fillStyle='#555';
   context.fillText('☰',ROW_GUTTER/2,HEADER/2);
