@@ -46,15 +46,14 @@ function positions(count:number,meta:Map<number,DimensionModel>,defaultSize:numb
 function boundsForMerge(row:number,col:number,merges:MergeModel[]):MergeModel|undefined {return merges.find(m=>row>=m.startRow&&row<=m.endRow&&col>=m.startCol&&col<=m.endCol);}
 function displayIndex(index:number,positions:number[],visible:boolean[]):number { if(visible[index])return positions[index];let next=index+1;while(next<visible.length&&!visible[next])next++;return positions[next]; }
 function drawBorder(x:number,y:number,w:number,h:number,side:string,style:string,color:string):void {
-  const widths:Record<string,number>={hair:0.5,thin:1,medium:2,thick:3,double:3,dashed:1,dotted:1,dashDot:1};
-  context.strokeStyle=color||'#000000';context.lineWidth=widths[style]??1;
-  if(style==='dashed')context.setLineDash([4,3]);else if(style==='dotted')context.setLineDash([1,2]);else context.setLineDash([]);
-  context.beginPath();
-  if(side==='top'){context.moveTo(x,y);context.lineTo(x+w,y);}if(side==='bottom'){context.moveTo(x,y+h);context.lineTo(x+w,y+h);}
-  if(side==='left'){context.moveTo(x,y);context.lineTo(x,y+h);}if(side==='right'){context.moveTo(x+w,y);context.lineTo(x+w,y+h);}
-  if(style==='double'&&(side==='top'||side==='bottom')){const yy=side==='top'?y+3:y+h-3;context.moveTo(x,yy);context.lineTo(x+w,yy);}
-  if(style==='double'&&(side==='left'||side==='right')){const xx=side==='left'?x+3:x+w-3;context.moveTo(xx,y);context.lineTo(xx,y+h);}
-  context.stroke();context.setLineDash([]);
+  const widths:Record<string,number>={hair:0.5,thin:1,medium:2,thick:3,double:1,dashed:1,dotted:1,dashDot:1,dashDotDot:1,mediumDashed:2,mediumDashDot:2,mediumDashDotDot:2,slantDashDot:1};
+  const dashes:Record<string,number[]>={dashed:[4,3],mediumDashed:[6,3],dotted:[1,2],dashDot:[4,2,1,2],mediumDashDot:[6,2,1,2],dashDotDot:[4,2,1,2,1,2],mediumDashDotDot:[6,2,1,2,1,2],slantDashDot:[4,2,1,2]};
+  const horizontal=side==='top'||side==='bottom';
+  const x1=side==='left'?x:side==='right'?x+w:x,x2=horizontal?x+w:x1;
+  const y1=side==='top'?y:side==='bottom'?y+h:y,y2=horizontal?y1:y+h;
+  context.strokeStyle=color||'#000000';context.lineWidth=widths[style]??1;context.setLineDash(dashes[style]??[]);context.beginPath();context.moveTo(x1,y1);context.lineTo(x2,y2);context.stroke();
+  if(style==='double'){context.beginPath();if(horizontal){for(const offset of [-1.5,1.5]){context.moveTo(x,y1+offset);context.lineTo(x+w,y1+offset);}}else{for(const offset of [-1.5,1.5]){context.moveTo(x1+offset,y);context.lineTo(x1+offset,y+h);}}context.stroke();}
+  context.setLineDash([]);
 }
 function fontString(run:CellModel['runs'] extends Array<infer U>|undefined?U:never,boldDefault=false,defaultSize=11):string {
   const r=run as {bold?:boolean;italic?:boolean;fontSize?:number;fontName?:string}|undefined;
@@ -187,26 +186,28 @@ function render():void {
   const mergeStarts=new Map<string,MergeModel>();for(const merge of sheet.merges)mergeStarts.set(`${merge.startRow}:${merge.startCol}`,merge);
   const rowMeta=indexMeta(sheet.rowMeta);
   const textCells:{cell:CellModel;x:number;y:number;w:number;h:number;col:number;row:number}[]=[];
-  // Batch adjacent fills and borders with identical appearance into one canvas path.
+  // Batch adjacent fills; draw borders individually so each edge keeps its exact style and position.
   const fillRuns=new Map<string,{x:number;y:number;w:number;h:number}[]>();
-  const borderRuns=new Map<string,{x:number;y:number;w:number;h:number;side:string;style:string;color:string}[]>();
   for(let r=drawFirst;r<drawLast;r++)if(rp.visible[r]){
     const rowCells=cellsByRow[r]??[];
     const colsToDraw=new Set(rowCells.filter(cell=>!boundsForMerge(cell.row,cell.col,sheet!.merges)).map(cell=>cell.col));
     const rowStyle=rowMeta.get(r);
     if(rowStyle?.fill||rowStyle?.borders&&Object.keys(rowStyle.borders).length)for(let c=0;c<sheet.cols;c++)if(cp.visible[c])colsToDraw.add(c);
+    for(const [c,colStyle] of cols)if(cp.visible[c]&&(colStyle.fill||colStyle.borders&&Object.keys(colStyle.borders).length))colsToDraw.add(c);
     for(const merge of sheet.merges)if(merge.startRow===r&&cp.visible[merge.startCol])colsToDraw.add(merge.startCol);
     for(const c of colsToDraw){if(!cp.visible[c])continue;
       const merge=mergeStarts.get(`${r}:${c}`);const cell=cells.get(`${r}:${c}`);const endRow=merge?.endRow??r,endCol=merge?.endCol??c;
       if(merge&&(!rp.visible[endRow]||!cp.visible[endCol]))continue;
       const x=OUTLINE+ROW_GUTTER+cp.start[c],y=HEADER+rp.start[r]-originY,w=cp.start[endCol+1]-cp.start[c],h=rp.start[endRow+1]-rp.start[r];
-      const fill=cell?.fill??rowStyle?.fill;
+      const colStyle=cols.get(c);
+      const fill=cell?.fill??rowStyle?.fill??colStyle?.fill;
       if(fill){const key=`${fill}|${y}|${h}`;const list=fillRuns.get(key)??[];list.push({x,y,w,h});fillRuns.set(key,list);}
       if(showGridlines){context.strokeStyle='#E5E5E5';context.lineWidth=.6;context.strokeRect(x,y,w,h);}
       if(merge){
         const drawEdge=(edgeRow:number,edgeCol:number,side:'top'|'right'|'bottom'|'left')=>{
           const edgeCell=cells.get(`${edgeRow}:${edgeCol}`);
-          const border=edgeCell?.borders?.[side]??rowMeta.get(edgeRow)?.borders?.[side];
+          const anchorCell=cells.get(`${merge.startRow}:${merge.startCol}`);
+          const border=edgeCell?.borders?.[side]??rowMeta.get(edgeRow)?.borders?.[side]??anchorCell?.borders?.[side];
           if(!border?.style)return;
           const edgeX=OUTLINE+ROW_GUTTER+cp.start[edgeCol],edgeY=HEADER+rp.start[edgeRow]-originY;
           const edgeW=cp.start[edgeCol+1]-cp.start[edgeCol],edgeH=rp.start[edgeRow+1]-rp.start[edgeRow];
@@ -221,18 +222,13 @@ function render():void {
           drawEdge(edgeRow,merge.endCol,'right');
         }
       }else{
-        const borders={...rowStyle?.borders,...cell?.borders};
-        for(const [side,border] of Object.entries(borders))if(border?.style){const color=border.color??'#000000';const key=`${side}|${border.style}|${color}|${side==='top'||side==='bottom'?y:h}`;const list=borderRuns.get(key)??[];list.push({x,y,w,h,side,style:border.style,color});borderRuns.set(key,list);}
+        const borders={...colStyle?.borders,...rowStyle?.borders,...cell?.borders};
+        for(const [side,border] of Object.entries(borders))if(border?.style)drawBorder(x,y,w,h,side,border.style,border.color??'#000000');
       }
       if(cell?.text)textCells.push({cell,x,y,w,h,col:c,row:r});
     }
   }
   for(const [key,rects] of fillRuns){context.fillStyle=key.slice(0,key.indexOf('|'));context.beginPath();for(const rect of rects)context.rect(rect.x,rect.y,rect.w,rect.h);context.fill();}
-  for(const rects of borderRuns.values()){
-    const first=rects[0];context.strokeStyle=first.color;context.lineWidth=({thin:1,medium:2,thick:3,hair:0.5}[first.style]??1);context.setLineDash(first.style==='dashed'?[4,3]:first.style==='dotted'?[1,2]:[]);context.beginPath();
-    for(const rect of rects){if(rect.side==='top'){context.moveTo(rect.x,rect.y);context.lineTo(rect.x+rect.w,rect.y);}else if(rect.side==='bottom'){context.moveTo(rect.x,rect.y+rect.h);context.lineTo(rect.x+rect.w,rect.y+rect.h);}else if(rect.side==='left'){context.moveTo(rect.x,rect.y);context.lineTo(rect.x,rect.y+rect.h);}else{context.moveTo(rect.x+rect.w,rect.y);context.lineTo(rect.x+rect.w,rect.y+rect.h);}}
-    context.stroke();context.setLineDash([]);
-  }
   for(const item of textCells)drawText(item.cell,item.x,item.y,item.w,item.h,item.col,item.row,cp,rp,originY);
   // Row outline geometry spans the whole sheet, so only its visible portion belongs on this canvas.
   const rowOutlinePos={start:rp.start.map(value=>value-scrollTop+HEADER),visible:rp.visible};
