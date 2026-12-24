@@ -274,7 +274,7 @@ window.addEventListener('message',event=>{
   const message=event.data;
   if(message.type==='loading')setLoading(Boolean(message.loading));
   else if(message.type==='workbook'){workbook=message.workbook as WorkbookModel;activeIndex=workbook.activeSheet;renderTabs();}
-  else if(message.type==='sheet'){sheet=message.sheet as SheetModel;cellsByRow=Array.from({length:sheet.rows},()=>[]);textColsByRow=Array.from({length:sheet.rows},()=>[]);for(const cell of sheet.cells){cellsByRow[cell.row]?.push(cell);if(cell.text)textColsByRow[cell.row]?.push(cell.col);}for(const columns of textColsByRow)columns.sort((a,b)=>a-b);activeIndex=message.index;collapsedRows.clear();collapsedCols.clear();errorBox.hidden=true;renderTabs();render();}
+  else if(message.type==='sheet'){viewport.scrollTop=0;sheet=message.sheet as SheetModel;cellsByRow=Array.from({length:sheet.rows},()=>[]);textColsByRow=Array.from({length:sheet.rows},()=>[]);for(const cell of sheet.cells){cellsByRow[cell.row]?.push(cell);if(cell.text)textColsByRow[cell.row]?.push(cell.col);}for(const columns of textColsByRow)columns.sort((a,b)=>a-b);activeIndex=message.index;collapsedRows.clear();collapsedCols.clear();errorBox.hidden=true;renderTabs();render();}
   else if(message.type==='error'){errorBox.textContent=String(message.message);errorBox.hidden=false;}
 });
 window.addEventListener('resize',()=>{if(renderFrame)cancelAnimationFrame(renderFrame);renderFrame=0;render();});
